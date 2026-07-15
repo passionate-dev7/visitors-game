@@ -21,6 +21,7 @@ import {
   playSparkle,
   unlockAudio,
 } from "../audio";
+import { photoStars, starGlyphs, markMission } from "../../shared/rewards";
 
 export const GARDEN_W = 360;
 export const GARDEN_H = 420;
@@ -486,6 +487,7 @@ export class Garden extends Phaser.Scene {
     void this.commitBait(id);
     this.opts.onBaitChanged?.(id);
     this.setTool("place");
+    markMission("bait");
     this.spawnFloat(GARDEN_W * 0.5, GARDEN_H * 0.4, BAIT_OPTIONS[id]?.label.split(" (")[0] ?? id, "#efe4c8", 0.9);
     showToast(`${BAIT_OPTIONS[id]?.label ?? id} ready to place.`);
   }
@@ -686,6 +688,21 @@ export class Garden extends Phaser.Scene {
     playSparkle();
     playChime();
     this.heartBurst(c.x, c.y - 10, 0xf5d76e);
+
+    // Reward layer: stars + mission marks + confetti on good/rare snaps
+    {
+      const stars = photoStars({
+        rarity: rare?.rarity ?? "common",
+        justUnlocked: c.justUnlocked,
+      });
+      markMission("photo");
+      if (isRareTier) markMission("rares");
+      this.spawnFloat(c.x, c.y - 40, starGlyphs(stars), "#ffd76a", 1.05);
+      if (stars >= 2 || good) {
+        this.burstParticles(c.x, c.y, 0xffd76a, 18 + stars * 6);
+        this.burstParticles(c.x, c.y - 12, 0xefe4c8, 10);
+      }
+    }
 
     const name = rare?.name ?? "visitor";
     this.spawnFloat(
