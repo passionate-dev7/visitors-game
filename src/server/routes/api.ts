@@ -28,6 +28,8 @@ import {
   updateCollectorScore,
   initMigratories,
 } from "../core/redis";
+import { loadSnooCrest } from "../core/crest";
+import { friendChallengeLine, renownRareMultiplier } from "../../shared/crest";
 
 type ErrorResponse = { ok: false; reason: string };
 
@@ -35,6 +37,29 @@ const VALID_BAITS: readonly BaitType[] = ["seed", "nectar", "moss", "meat", "fis
 
 function isBaitType(value: string): value is BaitType {
   return (VALID_BAITS as readonly string[]).includes(value);
+}
+
+/**
+ * First-open welcome visitors (2 commons). Seeded by username so the same user
+ * always sees the same pair if init retries before redis write lands.
+ */
+function pickWelcomeVisitors(username: string): string[] {
+  const commons = ROSTER.filter((c) => c.rarity === "common" && !c.isOneOfOne);
+  if (commons.length === 0) return [];
+  let h = 2166136261;
+  for (let i = 0; i < username.length; i++) {
+    h ^= username.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const a = commons[Math.abs(h) % commons.length]!;
+  const b = commons[Math.abs(h >>> 8) % commons.length]!;
+  if (a.id === b.id) {
+    const other = commons[(Math.abs(h) + 1) % commons.length]!;
+    return [a.id, other.id === a.id ? a.id : other.id].filter(
+      (id, i, arr) => arr.indexOf(id) === i
+    );
+  }
+  return [a.id, b.id];
 }
 
 function reject(c: HonoContext, reason: string, status: 422 | 400 | 401 | 404 = 422) {
@@ -67,11 +92,14 @@ api.get("/init", async (c) => {
   }
 
   const now = Date.now();
+  const crest = await loadSnooCrest(username);
+  const renownMult = renownRareMultiplier(crest.renown);
 
   // Get or create garden state.
   let garden = await getGarden(username);
   if (!garden) {
-    // First-time user.
+    // First-time user. lastBaitChangeTs stays 0 so the first real bait pick is never
+    // blocked by the one-change-per-roll-window lock (create was not a "change").
     garden = {
       userId: username,
       lastVisitTs: now,
@@ -79,24 +107,38 @@ api.get("/init", async (c) => {
       currentBaitId: "seed",
       totalVisits: 0,
       lastStreakDate: utcDateString(now),
-      lastBaitChangeTs: now,
+      lastBaitChangeTs: 0,
     };
+
+    // Welcome visitors: 2 commons so the first open is not an empty field guide.
+    // Deterministic pick from username so retries are idempotent-ish for display.
+    const welcomeIds = pickWelcomeVisitors(username);
+    const newVisits: VisitEvent[] = [];
+    for (const creatureId of welcomeIds) {
+      await addVisitToCollection(username, creatureId);
+      newVisits.push({ creatureId, arrivedAt: now, unseen: true });
+    }
+    garden.totalVisits = welcomeIds.length;
     await saveGarden(garden);
+    await updateCollectorScore(username, welcomeIds.length);
+
     return c.json<InitResponse>({
       garden,
-      newVisits: [],
-      collection: [],
-      distinctSpecies: 0,
+      newVisits,
+      collection: await getCollection(username),
+      distinctSpecies: welcomeIds.length,
+      crest,
     });
   }
 
-  // Compute new visits (spec §3).
+  // Compute new visits (spec §3). Renown softly boosts rare weights (garden reputation).
   const visitCreatureIds = computeVisits(
     username,
     garden.lastVisitTs,
     garden.currentBaitId,
     garden.streak,
-    now
+    now,
+    renownMult
   );
 
   // Create visit events and update collection.
@@ -131,9 +173,10 @@ api.get("/init", async (c) => {
         await addMigrationEvent(migratingCreatureId, prevGardenUserId, username, now);
       }
 
-      // Add migration as a special visit event (optional UI treatment).
+      // Migratory sighting counts for the field guide too (not just the reveal card).
       const creature = ROSTER.find((r) => r.id === migratingCreatureId);
       if (creature) {
+        await addVisitToCollection(username, migratingCreatureId);
         newVisits.push({
           creatureId: migratingCreatureId,
           arrivedAt: now,
@@ -161,8 +204,52 @@ api.get("/init", async (c) => {
     garden,
     newVisits,
     collection,
+    crest,
     distinctSpecies,
   });
+});
+
+/**
+ * POST /api/challenge — build a friend-invite payload with both crests.
+ * Body: { targetUsername: string }
+ */
+api.post("/challenge", async (c) => {
+  const username = await requireUsername();
+  if (!username) return reject(c, "UNAUTHENTICATED", 401);
+
+  let body: { targetUsername?: string };
+  try {
+    body = (await c.req.json()) as { targetUsername?: string };
+  } catch {
+    return reject(c, "BAD_JSON", 400);
+  }
+  const target = (body.targetUsername ?? "").trim().replace(/^u\//i, "");
+  if (!target || !/^[A-Za-z0-9_-]{2,32}$/.test(target)) {
+    return reject(c, "BAD_USERNAME", 400);
+  }
+  if (target.toLowerCase() === username.toLowerCase()) {
+    return reject(c, "SELF_CHALLENGE", 400);
+  }
+
+  const [me, them] = await Promise.all([loadSnooCrest(username), loadSnooCrest(target)]);
+  const text = friendChallengeLine({
+    game: "VISITORS",
+    challenger: username,
+    target,
+    hook: `My garden (${me.renownLabel}) is collecting night visitors. Plant bait next to me and steal my rares.`,
+  });
+
+  let commentId: string | null = null;
+  if (context.postId) {
+    try {
+      const comment = await reddit.submitComment({ id: context.postId, text });
+      commentId = comment.id;
+    } catch (err) {
+      console.error("[challenge] submitComment failed:", err);
+    }
+  }
+
+  return c.json({ ok: true as const, me, them, text, commentId });
 });
 
 /**
@@ -190,6 +277,7 @@ api.post("/bait", async (c) => {
   let garden = await getGarden(username);
   if (!garden) {
     // Shouldn't happen (created on /api/init), but handle gracefully.
+    // lastBaitChangeTs=0: this first pick is the lock-in, not a mid-window swap.
     garden = {
       userId: username,
       lastVisitTs: now,
@@ -197,7 +285,7 @@ api.post("/bait", async (c) => {
       currentBaitId: baitId,
       totalVisits: 0,
       lastStreakDate: utcDateString(now),
-      lastBaitChangeTs: now,
+      lastBaitChangeTs: 0,
     };
     await saveGarden(garden);
     return c.json<BaitSelectResponse>({
@@ -209,6 +297,8 @@ api.post("/bait", async (c) => {
   // Reject a second *change* within the same roll window to prevent gaming the
   // affinity weighting (spec §7). Re-selecting the already-active bait is a no-op,
   // not a "change", so it never trips this guard.
+  // lastBaitChangeTs===0 means the user has never locked a bait change (e.g. brand
+  // new garden still on default seed) — first real pick always allowed.
   const isChange = baitId !== garden.currentBaitId;
   if (isChange && garden.lastBaitChangeTs > 0 && now - garden.lastBaitChangeTs < ROLL_INTERVAL_MS) {
     return reject(c, "BAIT_LOCKED_UNTIL_NEXT_ROLL_WINDOW", 422);
@@ -262,6 +352,42 @@ api.get("/collection", async (c) => {
 });
 
 /**
+ * POST /api/simulate-overnight — backdate lastVisitTs by 12h so the next /api/init
+ * rolls real overnight visitors. Used for multiplayer demos and E2E (mod menu +
+ * in-app control for any authenticated gardener).
+ */
+api.post("/simulate-overnight", async (c) => {
+  const username = await requireUsername();
+  if (!username) return reject(c, "UNAUTHENTICATED", 401);
+
+  const now = Date.now();
+  let garden = await getGarden(username);
+  if (!garden) {
+    garden = {
+      userId: username,
+      lastVisitTs: now - 12 * 60 * 60 * 1000,
+      streak: 1,
+      currentBaitId: "seed",
+      totalVisits: 0,
+      lastStreakDate: utcDateString(now),
+      lastBaitChangeTs: 0,
+    };
+  } else {
+    // 12h covers MIN_AWAY (4h) + one ROLL_INTERVAL (8h) for at least one roll.
+    garden.lastVisitTs = now - 12 * 60 * 60 * 1000;
+    // Unlock bait so the gardener can re-bait before the simulated night.
+    garden.lastBaitChangeTs = 0;
+  }
+  await saveGarden(garden);
+
+  return c.json({
+    ok: true as const,
+    garden,
+    hint: "Refresh or re-open the post to reveal overnight visitors.",
+  });
+});
+
+/**
  * GET /api/migratory/:creatureId — journey history for a one-of-one.
  */
 api.get("/migratory/:creatureId", async (c) => {
@@ -298,29 +424,3 @@ api.get("/migratory/:creatureId", async (c) => {
   return c.json(result);
 });
 
-/**
- * POST /internal/jobs/expire-migratory-holds — nightly cron.
- * Release migratory creatures stuck >72h in inactive gardens.
- * Called by external cron (spec §5).
- */
-api.post("/internal/jobs/expire-migratory-holds", async (c) => {
-  const now = Date.now();
-  const HOLD_TTL = 72 * 60 * 60 * 1000; // 72 hours
-
-  for (const creature of ROSTER.filter((r) => r.isOneOfOne)) {
-    const migratory = await getMigratory(creature.id);
-    if (!migratory || !migratory.currentGardenUserId) {
-      continue;
-    }
-
-    const heldDuration = now - migratory.arrivedAt;
-    if (heldDuration > HOLD_TTL) {
-      // Release back to unassigned pool.
-      migratory.currentGardenUserId = "";
-      migratory.arrivedAt = 0;
-      await saveMigratory(migratory);
-    }
-  }
-
-  return c.json({ ok: true, processed: true });
-});

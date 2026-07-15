@@ -81,6 +81,8 @@ type BaitPile = {
   x: number;
   y: number;
   strength: number;
+  /** 0→1 place animation (easeOutBack scale bounce). */
+  bounceT: number;
 };
 
 type Firefly = {
@@ -248,6 +250,8 @@ export class Garden extends Phaser.Scene {
   private comboLabel!: Phaser.GameObjects.Text;
   private floatTexts: Phaser.GameObjects.Text[] = [];
   private pileLabels: Phaser.GameObjects.Text[] = [];
+  /** Soft night-sky ambient firefly motes (background). */
+  private ambientFf: Phaser.GameObjects.Particles.ParticleEmitter | null = null;
 
   private onToolEvent = (tool: GardenTool): void => this.setTool(tool);
   private onBaitEvent = (bait: BaitType): void => this.selectBait(bait);
@@ -283,6 +287,7 @@ export class Garden extends Phaser.Scene {
 
     this.bakeParticleTextures();
     this.drawStaticBackground();
+    this.spawnAmbientFireflies();
 
     this.scentG = this.add.graphics().setDepth(2);
     this.worldG = this.add.graphics().setDepth(3);
@@ -330,7 +335,7 @@ export class Garden extends Phaser.Scene {
       this.floatTexts.push(t);
     }
 
-    // Free starter seed bag at center so the garden always has bait bait.
+    // Free starter seed bag at center so the garden always has bait.
     this.piles = [
       {
         id: "p-start-seed",
@@ -338,6 +343,7 @@ export class Garden extends Phaser.Scene {
         x: GARDEN_W * 0.5,
         y: GARDEN_H * 0.62,
         strength: 1,
+        bounceT: 0,
       },
     ];
     this.critters = seedCritters(this.opts);
@@ -412,6 +418,7 @@ export class Garden extends Phaser.Scene {
     }
 
     this.updateFireflies(dt);
+    this.updatePileBounce(dt);
     this.updateScarePulses(dt);
     this.updateScent(dt);
     this.updateFloats(dt);
@@ -539,6 +546,7 @@ export class Garden extends Phaser.Scene {
       x: gx,
       y: gy,
       strength: 1,
+      bounceT: 0,
     });
     playRustle();
     playSuccess();
@@ -719,7 +727,7 @@ export class Garden extends Phaser.Scene {
     c.vy *= 0.2;
     playRustle();
     playSuccess();
-    this.heartBurst(c.x, c.y - 12, 0xa8d4a0);
+    this.petHearts(c.x, c.y - 12, 0xa8d4a0);
     const name = creatureById(c.creatureId)?.name ?? "visitor";
     this.spawnFloat(c.x, c.y - 18, "Calm", "#a8d4a0", 1);
     showToast(`${name} settles. Ready for a photo.`);
@@ -747,10 +755,21 @@ export class Garden extends Phaser.Scene {
   // ─── Sim ────────────────────────────────────────────────────────────
 
   private updateFireflies(dt: number): void {
+    const magnetOn = this.tool === "camera" && this.reticle.on;
     for (let i = this.fireflies.length - 1; i >= 0; i--) {
       const f = this.fireflies[i]!;
       f.life -= dt;
       f.pulse += dt * 4;
+      // Mild camera reticle magnet: drift toward the frame, never snap.
+      if (magnetOn) {
+        const dx = this.reticle.x - f.x;
+        const dy = this.reticle.y - f.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        // Soft pull within ~160px; falls off with distance.
+        const pull = Math.min(1, 160 / dist) * 22;
+        f.vx += (dx / dist) * pull * dt;
+        f.vy += (dy / dist) * pull * dt;
+      }
       f.x += f.vx * dt + Math.sin(this.timeSec * 2.2 + f.pulse) * 8 * dt;
       f.y += f.vy * dt + Math.cos(this.timeSec * 1.7 + f.pulse) * 6 * dt;
       f.vx += (Math.random() - 0.5) * 20 * dt;
@@ -760,6 +779,12 @@ export class Garden extends Phaser.Scene {
       f.x = Math.max(16, Math.min(GARDEN_W - 16, f.x));
       f.y = Math.max(GARDEN_H * 0.2, Math.min(GARDEN_H * 0.75, f.y));
       if (f.life <= 0) this.fireflies.splice(i, 1);
+    }
+  }
+
+  private updatePileBounce(dt: number): void {
+    for (const p of this.piles) {
+      if (p.bounceT < 1) p.bounceT = Math.min(1, p.bounceT + dt * 4.2);
     }
   }
 
@@ -1001,16 +1026,19 @@ export class Garden extends Phaser.Scene {
     const g = this.worldG;
     g.clear();
 
-    // Bait piles
+    // Bait piles (scale bounce on place via easeOutBack)
     for (const p of this.piles) {
-      g.fillStyle(0x000000, 0.2);
-      g.fillEllipse(p.x, p.y + 6, 32, 12);
+      const s = enterScale(p.bounceT);
+      if (s < 0.02) continue;
+      const r = 14 * s;
+      g.fillStyle(0x000000, 0.2 * Math.min(1, s));
+      g.fillEllipse(p.x, p.y + 6 * s, 32 * s, 12 * s);
       g.fillStyle(0xefe4c8, 1);
-      g.fillCircle(p.x, p.y, 14);
+      g.fillCircle(p.x, p.y, r);
       g.lineStyle(1.5, 0x2b2233, 1);
-      g.strokeCircle(p.x, p.y, 14);
-      g.lineStyle(1, 0xc8b464, 0.25);
-      g.strokeCircle(p.x, p.y, 28 + Math.sin(this.timeSec * 2.5) * 3);
+      g.strokeCircle(p.x, p.y, r);
+      g.lineStyle(1, 0xc8b464, 0.25 * Math.min(1, s));
+      g.strokeCircle(p.x, p.y, (28 + Math.sin(this.timeSec * 2.5) * 3) * s);
     }
 
     // Critters depth-sorted
@@ -1165,6 +1193,9 @@ export class Garden extends Phaser.Scene {
       label.setVisible(true);
       label.setText(BAIT_EMOJI[pile.baitId]);
       label.setPosition(pile.x, pile.y + 1);
+      const s = enterScale(pile.bounceT);
+      label.setScale(s);
+      label.setAlpha(Math.min(1, s));
     }
   }
 
@@ -1239,6 +1270,55 @@ export class Garden extends Phaser.Scene {
     hearts.setDepth(18);
     hearts.explode(6);
     this.time.delayedCall(900, () => hearts.destroy());
+  }
+
+  /** 2–3 hearts rise in a staggered stack on pet (cleaner than a particle fan). */
+  private petHearts(x: number, y: number, tint: number): void {
+    const count = 2 + Math.floor(Math.random() * 2); // 2 or 3
+    for (let i = 0; i < count; i++) {
+      const delay = i * 95;
+      const ox = (i - (count - 1) / 2) * 11;
+      this.time.delayedCall(delay, () => {
+        if (!this.sys.isActive()) return;
+        const heart = this.add.image(x + ox, y + 2, "garden-heart");
+        heart.setTint(i % 2 === 0 ? tint : 0xffb0c8);
+        heart.setDepth(18);
+        heart.setScale(0.85 + i * 0.12);
+        heart.setAlpha(0.98);
+        this.tweens.add({
+          targets: heart,
+          y: y - 34 - i * 10,
+          x: x + ox + (Math.random() - 0.5) * 6,
+          alpha: 0,
+          scale: 0.35,
+          duration: 680 + i * 70,
+          ease: "Cubic.easeOut",
+          onComplete: () => {
+            heart.destroy();
+          },
+        });
+      });
+    }
+  }
+
+  /** Soft ambient firefly motes drifting in the night sky (behind world). */
+  private spawnAmbientFireflies(): void {
+    if (!this.textures.exists("garden-spark")) return;
+    this.ambientFf = this.add.particles(0, 0, "garden-spark", {
+      x: { min: 8, max: GARDEN_W - 8 },
+      y: { min: 6, max: GARDEN_H * 0.36 },
+      speedX: { min: -10, max: 10 },
+      speedY: { min: -6, max: 6 },
+      lifespan: { min: 2800, max: 5200 },
+      quantity: 1,
+      frequency: 380,
+      maxParticles: 18,
+      scale: { start: 0.45, end: 0 },
+      alpha: { start: 0.4, end: 0 },
+      tint: [0xc8ffb4, 0xa0e6ff, 0xe6ffc8, 0xb4d4ff],
+      blendMode: "ADD",
+    });
+    this.ambientFf.setDepth(1);
   }
 
   private spawnFloat(x: number, y: number, text: string, color = "#f5d76e", scale = 1): void {

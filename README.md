@@ -1,30 +1,95 @@
-## Devvit Phaser Starter
+# VISITORS
 
-A starter to build web applications on Reddit's developer platform
+**Set out bait tonight. See which creatures visited while you were away.**
 
-- [Devvit](https://developers.reddit.com/): A way to build and deploy immersive games on Reddit
-- [Vite](https://vite.dev/): For compiling the webView
-- [Phaser](https://phaser.io/): 2D game engine
-- [Hono](https://hono.dev/): For backend logic
-- [TypeScript](https://www.typescriptlang.org/): For type safety
+Devvit package name: **`visitors-game`**
 
-## Getting Started
+VISITORS is the retention-focused app: away-events only resolve when you return. Visits are a deterministic function of elapsed time, bait, and streak (no per-user cron). Collection, migration tracking, and sequential reveal cards drive the "check back tomorrow" loop.
 
-> Make sure you have Node 22 downloaded on your machine before running!
+This app intentionally uses **vanilla DOM + CSS** (not Phaser) so the feed card and collection UI stay light and storybook-styled. It is aimed at retention mechanics, not the Phaser prize category.
 
-1. Run `npm create devvit@latest --template=phaser`
-2. Go through the installation wizard. You will need to create a Reddit account and connect it to Reddit developers
-3. Copy the command on the success page into your terminal
+## Play loop
+
+1. Open the post: if enough time has passed, **new visitors** are computed on `/api/init`.
+2. **Reveal** cards flip in one-by-one (rarity sparkle for rares / migratory).
+3. Browse **collection**, pick **tonight's bait**, track **migratory** individuals.
+4. Streak and bait quality improve rare rolls. Come back after hours for more rolls.
+
+## Stack
+
+| Layer | Tech |
+|-------|------|
+| Client | DOM, CSS, SVG creature art, Web Audio ticks |
+| Server | Hono, Redis user garden state |
+| Shared | Visit algorithm, roster, bait options |
+
+## Setup
+
+```bash
+cd apps/visitors
+npm install
+npx devvit login
+```
+
+Node **>= 22.2** required.
+
+## Develop and deploy
+
+```bash
+npm run type-check
+npm run build
+npx tsx tools/test-visits.ts    # if present
+npm run dev
+npx devvit upload
+# or npm run deploy
+```
+
+## Project layout
+
+```
+src/
+  client/
+    splash.html / splash.ts / splash.css   # feed card
+    game.html / game.ts / game.css         # collection, bait, migration
+    creatures.ts                           # SVG art + reveal helpers
+  server/
+    core/                                  # redis, post
+    routes/                                # api, menu, triggers
+  shared/
+    visit-algo.ts, constants.ts, types.ts, api.ts
+public/assets/                             # garden bg, logo, creatures sheet
+```
+
+## Key design choices
+
+- **Lazy visits:** computed on next open from `(userId, lastVisitTs, baitId)` so results are idempotent
+- **Min away time** prevents farm-refresh abuse
+- **Migratory** one-of-ones move between gardens (community tracking fuel)
+- **No Phaser** keeps splash lightweight and identity hand-drawn / storybook
+
+## Tests
+
+```bash
+npx tsx tools/test-visits.ts
+npm run type-check
+npm run lint
+```
+
+## Spec
+
+[../../specs/VISITORS-SPEC.md](../../specs/VISITORS-SPEC.md)
 
 ## Commands
 
-- `npm run dev`: Starts a development server where you can develop your application live on Reddit.
-- `npm run build`: Builds your client and server projects
-- `npm run deploy`: Uploads a new version of your app
-- `npm run launch`: Publishes your app for review
-- `npm run login`: Logs your CLI into Reddit
-- `npm run type-check`: Type checks, lints, and prettifies your app
+| Script | Description |
+|--------|-------------|
+| `npm run build` | Vite build |
+| `npm run type-check` | TypeScript |
+| `npm run dev` | Playtest |
+| `npm run deploy` | Type-check + lint + upload |
+| `npm run launch` | Deploy + publish |
+| `npm run login` | Devvit CLI login |
 
-## Credits
+## License
 
-Thanks to the Phaser team for [providing a great template](https://github.com/phaserjs/template-vite-ts)!
+BSD-3-Clause. Scaffolded from the official Devvit Phaser template (client path customized to DOM).

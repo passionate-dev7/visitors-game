@@ -64,6 +64,7 @@ function baitAffinityMultiplier(creature: Creature, baitId: BaitType): number {
  * @param currentBaitId - Selected bait type (affects weights)
  * @param streak - Current daily streak (multiplies rare weights)
  * @param now - Current timestamp (for elapsed calc)
+ * @param renownMult - Soft rare-weight mult from Reddit renown (default 1)
  * @returns Array of creature IDs visited (in order)
  */
 export function computeVisits(
@@ -71,7 +72,8 @@ export function computeVisits(
   lastVisitTs: number,
   currentBaitId: BaitType,
   streak: number,
-  now: number
+  now: number,
+  renownMult = 1.0
 ): string[] {
   // Clamp elapsed time to prevent week-long backlogs (spec §3).
   const elapsedMs = Math.max(0, Math.min(now - lastVisitTs, CLAMP_MAX_MS));
@@ -103,11 +105,12 @@ export function computeVisits(
 
   for (let i = 0; i < numRolls; i++) {
     // Weight each available creature.
+    const renown = Number.isFinite(renownMult) && renownMult > 0 ? renownMult : 1.0;
     const weighted = available.map((c) => {
       const baseWeight = RARITY_WEIGHTS[c.rarity] || 1;
       const affinityMult = baitAffinityMultiplier(c, currentBaitId);
-      // Rare creatures get streak bonus; commons/uncommons don't scale from streak as much.
-      const streakMult2 = c.rarity === "rare" ? streakMult : 1.0;
+      // Rare creatures get streak + soft renown reputation; commons stay stable.
+      const streakMult2 = c.rarity === "rare" ? streakMult * renown : 1.0;
       return {
         creature: c,
         weight: baseWeight * affinityMult * streakMult2,

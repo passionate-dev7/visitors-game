@@ -116,6 +116,8 @@ export interface InitResponse {
   collection: CollectionEntry[];
   /** Current distinct species collected (for progress %) */
   distinctSpecies: number;
+  /** Live Reddit identity (snoovatar + renown from karma/age). */
+  crest?: import("./crest").SnooCrest;
 }
 
 export interface BaitSelectResponse {

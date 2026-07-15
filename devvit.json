@@ -28,6 +28,13 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-create"
+      },
+      {
+        "label": "Simulate overnight (12h)",
+        "description": "Backdate your garden so the next open rolls visitors",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/simulate-overnight"
       }
     ]
   },
@@ -37,7 +44,7 @@
   "scheduler": {
     "tasks": {
       "expire-migratory-holds": {
-        "endpoint": "/api/internal/jobs/expire-migratory-holds",
+        "endpoint": "/internal/jobs/expire-migratory-holds",
         "cron": "0 3 * * *"
       }
     }
@@ -45,5 +52,8 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch"
+  },
+  "dev": {
+    "subreddit": "visitors_game_dev"
   }
 }
