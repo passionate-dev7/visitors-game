@@ -146,3 +146,16 @@ export interface MigratoryJourneyResponse {
     userId?: string;
   }>;
 }
+
+/** Public peek at another gardener (visit-a-friend). */
+export interface PublicGardenResponse {
+  username: string;
+  streak: number;
+  currentBaitId: BaitType;
+  totalVisits: number;
+  distinctSpecies: number;
+  /** Top collected creature ids (sample). */
+  topCreatures: string[];
+  /** Migratory held here, if any. */
+  holdingMigratoryId?: string;
+}

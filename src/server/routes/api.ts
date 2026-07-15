@@ -302,6 +302,45 @@ api.get("/collection", async (c) => {
 });
 
 /**
+ * GET /api/garden/:username — public friend visit (no private timestamps).
+ * Social envy without full garden control.
+ */
+api.get("/garden/:username", async (c) => {
+  const me = await requireUsername();
+  if (!me) return reject(c, "UNAUTHENTICATED", 401);
+  const target = c.req.param("username").trim().replace(/^u\//i, "");
+  if (!target || !/^[A-Za-z0-9_-]{2,32}$/.test(target)) return reject(c, "BAD_USERNAME", 400);
+
+  const garden = await getGarden(target);
+  if (!garden) return reject(c, "GARDEN_NOT_FOUND", 404);
+
+  const collection = await getCollection(target);
+  const topCreatures = [...collection]
+    .sort((a, b) => b.visitCount - a.visitCount)
+    .slice(0, 6)
+    .map((e) => e.creatureId);
+
+  let holdingMigratoryId: string | undefined;
+  for (const mid of ["bramble", "pip"] as const) {
+    const m = await getMigratory(mid);
+    if (m?.currentGardenUserId === target) {
+      holdingMigratoryId = mid;
+      break;
+    }
+  }
+
+  return c.json({
+    username: target,
+    streak: garden.streak,
+    currentBaitId: garden.currentBaitId,
+    totalVisits: garden.totalVisits,
+    distinctSpecies: collection.length,
+    topCreatures,
+    ...(holdingMigratoryId ? { holdingMigratoryId } : {}),
+  });
+});
+
+/**
  * POST /api/simulate-overnight — backdate lastVisitTs by 12h so the next /api/init
  * rolls real overnight visitors. Used for multiplayer demos and E2E (mod menu +
  * in-app control for any authenticated gardener).

@@ -36,7 +36,7 @@ import {
 import { playSelect, playSuccess, unlockAudio } from "./audio";
 import { mountGardenPlay } from "./gardenPlay";
 
-type ViewName = "play" | "collection" | "migration";
+type ViewName = "play" | "collection" | "migration" | "visit";
 
 let unmountPlay: (() => void) | null = null;
 /** Kept so Play tab can remount Phaser after leaving Field guide / Migration. */
@@ -168,6 +168,7 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
             : ""
         }
         <button type="button" class="tab-btn" data-view="migration" role="tab" aria-selected="false">Migration</button>
+        <button type="button" class="tab-btn" data-view="visit" role="tab" aria-selected="false">Visit</button>
       </div>
 
       <div class="view-container">
@@ -181,6 +182,9 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
         }
         <div id="migration-view" class="view-panel" role="tabpanel">
           ${renderMigrationTracker()}
+        </div>
+        <div id="visit-view" class="view-panel" role="tabpanel">
+          ${renderVisitFriendPanel()}
         </div>
       </div>
 
@@ -314,6 +318,73 @@ function switchView(container: HTMLElement, newView: ViewName) {
   } else if (unmountPlay) {
     unmountPlay();
     unmountPlay = null;
+  }
+
+  if (newView === "visit") {
+    wireVisitFriendForm(container);
+  }
+}
+
+function renderVisitFriendPanel(): string {
+  return `
+    <div class="visit-panel">
+      <h2>Visit a garden</h2>
+      <p class="guide-intro">Peek at a friend's public garden: bait, streak, and what they have collected.</p>
+      <form class="visit-form" data-visit-form>
+        <label class="visit-label" for="visit-u">u/</label>
+        <input id="visit-u" name="friend" class="visit-input" maxlength="32" placeholder="friend_username" autocomplete="off" />
+        <button type="submit" class="visit-go">VISIT</button>
+      </form>
+      <div class="visit-result" data-visit-result hidden></div>
+    </div>
+  `;
+}
+
+function wireVisitFriendForm(container: HTMLElement): void {
+  const form = container.querySelector<HTMLFormElement>("[data-visit-form]");
+  const out = container.querySelector<HTMLElement>("[data-visit-result]");
+  if (!form || !out || form.dataset.wired === "1") return;
+  form.dataset.wired = "1";
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = form.querySelector<HTMLInputElement>("input[name=friend]");
+    const raw = (input?.value ?? "").trim().replace(/^u\//i, "");
+    if (!raw || !/^[A-Za-z0-9_-]{2,32}$/.test(raw)) {
+      showToast("Enter a Reddit username");
+      return;
+    }
+    void loadFriendGarden(raw, out);
+  });
+}
+
+async function loadFriendGarden(username: string, out: HTMLElement): Promise<void> {
+  out.hidden = false;
+  out.innerHTML = `<p class="visit-loading">Looking up u/${escapeHtml(username)}…</p>`;
+  try {
+    const res = await fetch(`/api/garden/${encodeURIComponent(username)}`);
+    if (!res.ok) {
+      out.innerHTML = `<p class="visit-error">No garden for u/${escapeHtml(username)} yet.</p>`;
+      return;
+    }
+    const data = (await res.json()) as import("../shared/types").PublicGardenResponse;
+    const names = data.topCreatures
+      .map((id) => ROSTER.find((r) => r.id === id)?.name ?? id)
+      .slice(0, 6);
+    const mig = data.holdingMigratoryId
+      ? ROSTER.find((r) => r.id === data.holdingMigratoryId)?.name
+      : null;
+    out.innerHTML = `
+      <div class="visit-card">
+        <h3>u/${escapeHtml(data.username)}</h3>
+        <p><strong>${data.streak}</strong> night streak · bait: <strong>${escapeHtml(data.currentBaitId)}</strong></p>
+        <p><strong>${data.distinctSpecies}</strong> species · <strong>${data.totalVisits}</strong> visits</p>
+        ${mig ? `<p class="visit-mig">Holding migratory: <strong>${escapeHtml(mig)}</strong></p>` : ""}
+        <p class="visit-top">Top sightings: ${names.length ? names.map(escapeHtml).join(", ") : "none yet"}</p>
+      </div>
+    `;
+  } catch (err) {
+    console.error("[game] visit garden failed:", err);
+    out.innerHTML = `<p class="visit-error">Could not load that garden.</p>`;
   }
 }
 

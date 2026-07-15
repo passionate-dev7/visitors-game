@@ -1819,3 +1819,24 @@ body {
   font-size: 0.85rem;
   color: #4a4035;
 }
+
+/* Visit friend garden */
+.visit-panel { padding: 12px 14px 20px; }
+.visit-form { display: flex; align-items: center; gap: 6px; margin: 10px 0 14px; }
+.visit-label { font-weight: 700; font-family: system-ui, sans-serif; }
+.visit-input {
+  flex: 1; min-width: 0; border: 1.5px solid #2b2233; border-radius: 8px;
+  padding: 8px 10px; font-size: 14px; font-family: system-ui, sans-serif;
+}
+.visit-go {
+  border: 1.5px solid #2b2233; border-radius: 8px; padding: 8px 12px;
+  font-weight: 700; font-size: 12px; background: #3d5c45; color: #f4ecd6;
+  font-family: system-ui, sans-serif; cursor: pointer;
+}
+.visit-card {
+  border: 1.5px solid #2b2233; border-radius: 12px; padding: 12px 14px;
+  background: rgba(255,252,242,0.95);
+}
+.visit-card h3 { margin: 0 0 8px; font-size: 16px; }
+.visit-mig { color: #8b4513; font-weight: 600; }
+.visit-error { color: #a8382b; }
