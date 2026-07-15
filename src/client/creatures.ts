@@ -217,6 +217,7 @@ export function baitAttractsLine(bait: BaitType): string {
 const REVEAL_VISITS_KEY = "visitors_pending_reveal";
 const REVEAL_PLAYED_KEY = "visitors_reveal_played";
 const JUST_UNLOCKED_KEY = "visitors_just_unlocked";
+const SESSION_STREAK_KEY = "visitors_session_streak";
 
 /** Prefer visit.unseen; fall back to all visit creature ids. */
 export function unseenCreatureIds(visits: VisitEvent[]): string[] {
@@ -247,6 +248,25 @@ export function loadJustUnlocked(): string[] {
   }
 }
 
+export function stashSessionStreak(streak: number): void {
+  try {
+    sessionStorage.setItem(SESSION_STREAK_KEY, String(Math.max(0, streak)));
+  } catch (err) {
+    console.error("[creatures] stashSessionStreak failed:", err);
+  }
+}
+
+export function loadSessionStreak(): number {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STREAK_KEY);
+    if (!raw) return 0;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Flavor direction for migratory map copy (stable per creature id). */
 export function migrationHeading(creatureId: string): string {
   const dirs = [
@@ -260,6 +280,124 @@ export function migrationHeading(creatureId: string): string {
   let h = 0;
   for (let i = 0; i < creatureId.length; i++) h = (h + creatureId.charCodeAt(i) * (i + 1)) % 997;
   return dirs[h % dirs.length]!;
+}
+
+/** Short compass word for gossip banners (east/north/west/south). */
+export function migrationCompass(creatureId: string): string {
+  const heading = migrationHeading(creatureId);
+  if (heading.includes("north")) return "north";
+  if (heading.includes("west")) return "west";
+  if (heading.includes("south")) return "south";
+  return "east";
+}
+
+/** Shareable flex line for a rare catch (comment fuel). */
+export function buildRareFlexText(creatureName: string, streak: number): string {
+  const nights = streak > 0 ? streak : 1;
+  return `VISITORS: the ${creatureName} landed in my garden on a ${nights}-day streak. What's in yours tonight?`;
+}
+
+/** Comment seed for migratory gossip. */
+export function buildMigrationGossipText(creatureName: string, creatureId: string): string {
+  const dir = migrationCompass(creatureId);
+  return `The ${creatureName} was seen heading ${dir} — leave a theory in the comments.`;
+}
+
+/** Streak flex line when nights of bait are cooking. */
+export function buildStreakFlexText(streak: number): string {
+  return `VISITORS: Nights of bait: ${streak}. The garden remembers who shows up. What's your streak?`;
+}
+
+export async function copyFlexText(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (err) {
+    console.error("[creatures] clipboard write failed:", err);
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch (err) {
+    console.error("[creatures] fallback copy failed:", err);
+    return false;
+  }
+}
+
+/** Mini polaroid strip for session unlocks ("Tonight's visitors"). */
+export function renderTonightPolaroidStrip(creatureIds: string[], streak = 0): string {
+  const unique = [...new Set(creatureIds)];
+  const cards = unique
+    .map((id) => creatureById(id))
+    .filter((c): c is Creature => Boolean(c));
+  if (cards.length === 0) return "";
+
+  const items = cards
+    .map((creature) => {
+      const special = isSpecialRarity(creature.rarity) || creature.isOneOfOne;
+      return `
+        <div class="polaroid-mini ${special ? "polaroid-mini--special" : ""}" data-creature="${escapeAttr(creature.id)}">
+          <div class="polaroid-mini-photo">${creatureSvg(creature, "sm")}</div>
+          <div class="polaroid-mini-caption">${escapeHtml(creature.name)}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const streakNote =
+    streak >= 3
+      ? `<span class="tonight-strip-streak">Nights of bait: ${streak}</span>`
+      : "";
+
+  return `
+    <section class="tonight-strip" aria-label="Tonight's visitors">
+      <div class="tonight-strip-header">
+        <h2 class="tonight-strip-title">Tonight's visitors</h2>
+        ${streakNote}
+      </div>
+      <div class="tonight-strip-track">${items}</div>
+    </section>
+  `;
+}
+
+/** Cozy empty garden when nothing has landed yet. */
+export function renderEmptyGardenState(): string {
+  return `
+    <div class="empty-garden" role="status">
+      <div class="empty-garden-art" aria-hidden="true">
+        <svg width="96" height="72" viewBox="0 0 96 72" xmlns="http://www.w3.org/2000/svg">
+          <ellipse cx="48" cy="58" rx="36" ry="8" fill="#c8d8b0" opacity="0.7"/>
+          <path d="M12 50 Q24 30 36 48" fill="none" stroke="#5a7a3a" stroke-width="2" stroke-linecap="round"/>
+          <path d="M40 52 Q52 28 64 50" fill="none" stroke="#4a6b2a" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M60 52 Q72 34 84 48" fill="none" stroke="#5a7a3a" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="70" cy="18" r="10" fill="#f5efe0" opacity="0.35"/>
+          <circle cx="70" cy="18" r="7" fill="#f5efe0" opacity="0.2"/>
+        </svg>
+      </div>
+      <p class="empty-garden-line">The grass is still.</p>
+      <p class="empty-garden-sub">Come back after dark.</p>
+    </div>
+  `;
+}
+
+/** Flame glyph; stronger animation class when streak is hot. */
+export function streakFlameSvg(streak: number): string {
+  const hot = streak >= 3;
+  const cls = hot ? "streak-icon streak-icon--hot" : "streak-icon";
+  return `<svg class="${cls}" width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M12 2c1 3-2 4-2 7a4 4 0 0 0 8 0c0-1-.5-2-1-3 2 1 3 4 3 6a6 6 0 1 1-12 0c0-4 3-6 4-10z" fill="${hot ? "#f07830" : "#e0703a"}" stroke="#2b2233" stroke-width="1.2" stroke-linejoin="round"/>
+  ${hot ? `<path d="M12 10c0.5 1.5-0.8 2-0.8 3.5a2 2 0 0 0 4 0c0-0.6-0.3-1.2-0.6-1.6 1 0.6 1.4 1.8 1.4 2.8a3.2 3.2 0 1 1-6.4 0c0-1.8 1.4-2.8 2-4.7z" fill="#f5d76e" opacity="0.85"/>` : ""}
+</svg>`;
 }
 
 /** Stash new visits so game can reveal after splash already consumed /api/init. */
@@ -302,11 +440,17 @@ export function hasRevealPlayed(): boolean {
   }
 }
 
+export type VisitRevealOptions = {
+  /** Current garden streak for polaroid caption / flex copy. */
+  streak?: number;
+};
+
 /**
  * Full-screen sequential visit reveal: one creature card at a time with
- * rarity sparkle. Plays once per page load (session flag).
+ * rarity sparkle. Rare/migratory/one-of-ones expand into a polaroid flex card.
+ * Plays once per page load (session flag).
  */
-export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
+export function playVisitReveal(visits: VisitEvent[], opts: VisitRevealOptions = {}): Promise<void> {
   if (visits.length === 0 || hasRevealPlayed()) {
     return Promise.resolve();
   }
@@ -320,6 +464,7 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
     return Promise.resolve();
   }
 
+  const streak = opts.streak ?? loadSessionStreak();
   stashJustUnlocked(unseenCreatureIds(visits));
   markRevealPlayed();
 
@@ -337,7 +482,10 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
         <p class="reveal-whisper">Something rustled in the grass...</p>
         <div class="reveal-seq" aria-live="polite"></div>
         <div class="reveal-progress" aria-hidden="true"></div>
-        <button type="button" class="reveal-dismiss">Tap for next</button>
+        <div class="reveal-actions">
+          <button type="button" class="reveal-flex-btn" hidden>COPY FLEX</button>
+          <button type="button" class="reveal-dismiss">Tap for next</button>
+        </div>
       </div>
     `;
 
@@ -345,11 +493,14 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
     const seq = overlay.querySelector(".reveal-seq") as HTMLElement;
     const progress = overlay.querySelector(".reveal-progress") as HTMLElement;
     const dismissBtn = overlay.querySelector(".reveal-dismiss") as HTMLButtonElement;
+    const flexBtn = overlay.querySelector(".reveal-flex-btn") as HTMLButtonElement;
 
     let index = 0;
     let settled = false;
     let autoTimer = 0;
-    const CARD_MS = 1800;
+    let flexText = "";
+    const CARD_MS = 2200;
+    const SPECIAL_MS = 4200;
 
     const finish = () => {
       if (settled) return;
@@ -362,25 +513,65 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
       }, 320);
     };
 
+    const wireFlexCopy = (text: string) => {
+      flexText = text;
+      flexBtn.hidden = false;
+      flexBtn.textContent = "COPY FLEX";
+      flexBtn.classList.remove("reveal-flex-btn--done");
+    };
+
+    const hideFlexCopy = () => {
+      flexText = "";
+      flexBtn.hidden = true;
+      flexBtn.textContent = "COPY FLEX";
+      flexBtn.classList.remove("reveal-flex-btn--done");
+    };
+
     const showCard = (i: number) => {
       const creature = creatures[i];
       if (!creature) {
         finish();
         return;
       }
-      const special = isSpecialRarity(creature.rarity);
-      seq.innerHTML = `
-        <div class="reveal-card reveal-card--solo ${special ? "reveal-card--special" : ""}">
-          <div class="reveal-card-inner">
-            <div class="reveal-card-face reveal-card-front">
-              ${special ? `<div class="reveal-sparkles" aria-hidden="true"></div>` : ""}
-              <div class="reveal-art">${creatureSvg(creature, "lg")}</div>
-              <div class="reveal-name">${escapeHtml(creature.name)}</div>
-              <div class="reveal-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
+      const special =
+        isSpecialRarity(creature.rarity) || creature.isOneOfOne;
+      const nights = streak > 0 ? streak : 1;
+
+      if (special) {
+        // After flip: polaroid frame with flex caption + COPY FLEX.
+        seq.innerHTML = `
+          <div class="reveal-card reveal-card--solo reveal-card--special reveal-card--polaroid">
+            <div class="reveal-card-inner">
+              <div class="polaroid-frame">
+                <div class="polaroid-photo">
+                  <div class="reveal-sparkles" aria-hidden="true"></div>
+                  <div class="reveal-art">${creatureSvg(creature, "lg")}</div>
+                </div>
+                <div class="polaroid-meta">
+                  <div class="reveal-name">${escapeHtml(creature.name)}</div>
+                  <div class="reveal-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
+                  <div class="polaroid-caught">Caught in my garden · streak ${nights}</div>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      `;
+        `;
+        wireFlexCopy(buildRareFlexText(creature.name, nights));
+      } else {
+        hideFlexCopy();
+        seq.innerHTML = `
+          <div class="reveal-card reveal-card--solo">
+            <div class="reveal-card-inner">
+              <div class="reveal-card-face reveal-card-front">
+                <div class="reveal-art">${creatureSvg(creature, "lg")}</div>
+                <div class="reveal-name">${escapeHtml(creature.name)}</div>
+                <div class="reveal-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
       progress.innerHTML = creatures
         .map((_, di) => `<span class="reveal-dot ${di === i ? "reveal-dot--on" : di < i ? "reveal-dot--done" : ""}"></span>`)
         .join("");
@@ -391,7 +582,7 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
       if (special) playSparkle();
 
       window.clearTimeout(autoTimer);
-      autoTimer = window.setTimeout(() => advance(), CARD_MS);
+      autoTimer = window.setTimeout(() => advance(), special ? SPECIAL_MS : CARD_MS);
     };
 
     const advance = () => {
@@ -410,13 +601,25 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
       showCard(0);
     }, 650);
 
+    flexBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!flexText) return;
+      void copyFlexText(flexText).then((ok) => {
+        flexBtn.textContent = ok ? "COPIED!" : "COPY FAILED";
+        flexBtn.classList.toggle("reveal-flex-btn--done", ok);
+        window.clearTimeout(autoTimer);
+        autoTimer = window.setTimeout(() => advance(), 900);
+      });
+    });
+
     dismissBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (index >= creatures.length - 1) finish();
       else advance();
     });
     overlay.addEventListener("click", (e) => {
-      if (e.target === dismissBtn) return;
+      const t = e.target as HTMLElement | null;
+      if (t === dismissBtn || t === flexBtn || t?.closest?.(".reveal-flex-btn")) return;
       if (!overlay.classList.contains("reveal-overlay--ready")) return;
       if (index >= creatures.length - 1) finish();
       else advance();

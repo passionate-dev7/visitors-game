@@ -4,21 +4,24 @@
  * Heavy collection UI lives in game.html.
  */
 
-import { requestExpandedMode } from "@devvit/web/client";
+import { requestExpandedMode, showToast } from "@devvit/web/client";
 import type { InitResponse } from "../shared/types";
 import { TOTAL_CREATURES } from "../shared/constants";
 import {
+  buildMigrationGossipText,
+  buildStreakFlexText,
+  creatureById,
+  copyFlexText,
+  isSpecialRarity,
   playVisitReveal,
+  renderEmptyGardenState,
   stashJustUnlocked,
   stashPendingReveal,
+  stashSessionStreak,
+  streakFlameSvg,
   unseenCreatureIds,
 } from "./creatures";
 import { unlockAudio } from "./audio";
-
-/** Hand-inked flame glyph (no emoji per spec §9). */
-const FLAME_ICON_SVG = `<svg class="streak-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <path d="M12 2c1 3-2 4-2 7a4 4 0 0 0 8 0c0-1-.5-2-1-3 2 1 3 4 3 6a6 6 0 1 1-12 0c0-4 3-6 4-10z" fill="#e0703a" stroke="#2b2233" stroke-width="1.2" stroke-linejoin="round"/>
-</svg>`;
 
 async function init() {
   const container = document.getElementById("app");
@@ -36,6 +39,7 @@ async function init() {
     }
 
     const data: InitResponse = await res.json();
+    stashSessionStreak(data.garden.streak);
 
     // Persist visits for game entry (init updates lastVisitTs, so game cannot re-fetch them).
     if (data.newVisits.length > 0) {
@@ -47,7 +51,7 @@ async function init() {
 
     if (data.newVisits.length > 0) {
       unlockAudio();
-      await playVisitReveal(data.newVisits);
+      await playVisitReveal(data.newVisits, { streak: data.garden.streak });
     }
   } catch (err) {
     console.error("[splash] init error:", err);
@@ -58,18 +62,45 @@ async function init() {
 function renderSplashCard(container: HTMLElement, data: InitResponse) {
   const { garden, newVisits, distinctSpecies } = data;
   const completionPercent = Math.round((distinctSpecies / TOTAL_CREATURES) * 100);
+  const tooSoon = garden.totalVisits === 0 && newVisits.length === 0;
 
-  const badgeHtml =
-    newVisits.length > 0
-      ? `<div class="badge badge--pulse" aria-live="polite">${newVisits.length} new visitor${newVisits.length !== 1 ? "s" : ""}!</div>`
-      : `<div class="badge-placeholder"></div>`;
+  const badgeHtml = buildNewBadge(newVisits.map((v) => v.creatureId));
 
+  const streak = garden.streak;
+  const streakHot = streak >= 3;
   const streakFlame =
-    garden.streak > 0
-      ? `${FLAME_ICON_SVG} <span>${garden.streak} day${garden.streak !== 1 ? "s" : ""}</span>`
+    streak > 0
+      ? `${streakFlameSvg(streak)} <span class="streak-label${streakHot ? " streak-label--hot" : ""}">${
+          streakHot ? `Nights of bait: ${streak}` : `${streak} day${streak !== 1 ? "s" : ""}`
+        }</span>`
       : "<span>No streak yet</span>";
 
-  const gardenThumb = buildGardenThumbnail();
+  const streakShare =
+    streakHot
+      ? `<button type="button" class="streak-share-btn" data-streak="${streak}">Share streak</button>`
+      : "";
+
+  const gardenBody = tooSoon
+    ? renderEmptyGardenState()
+    : `${buildGardenThumbnail()}${badgeHtml}`;
+
+  let firstMigrant: ReturnType<typeof creatureById>;
+  for (const v of newVisits) {
+    const c = creatureById(v.creatureId);
+    if (c && (c.rarity === "migratory" || c.isOneOfOne)) {
+      firstMigrant = c;
+      break;
+    }
+  }
+  const gossipBanner =
+    firstMigrant != null
+      ? `<div class="gossip-banner" role="status">
+          <p class="gossip-line">${escapeSplash(
+            buildMigrationGossipText(firstMigrant.name, firstMigrant.id)
+          )}</p>
+          <button type="button" class="gossip-copy-btn" data-creature="${escapeSplashAttr(firstMigrant.id)}" data-name="${escapeSplashAttr(firstMigrant.name)}">Copy theory seed</button>
+        </div>`
+      : "";
 
   container.innerHTML = `
     <div class="splash-card">
@@ -78,13 +109,15 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
           <img class="splash-logo" src="assets/logo.png" width="40" height="40" alt="" />
           <h1>Your Garden</h1>
         </div>
-        <div class="streak-info">${streakFlame}</div>
+        <div class="streak-info${streakHot ? " streak-info--hot" : ""}">${streakFlame}</div>
       </div>
 
-      <div class="garden-section">
-        ${gardenThumb}
-        ${badgeHtml}
+      <div class="garden-section${tooSoon ? " garden-section--empty" : ""}">
+        ${gardenBody}
       </div>
+
+      ${gossipBanner}
+      ${streakShare}
 
       <div class="stats-row">
         <div class="stat">
@@ -101,7 +134,7 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
         </div>
       </div>
 
-      <button type="button" class="open-button">Open Garden</button>
+      <button type="button" class="open-button">${tooSoon ? "Peek at the quiet" : "Open Garden"}</button>
     </div>
   `;
 
@@ -109,6 +142,53 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
   if (btn) {
     btn.addEventListener("click", openGame);
   }
+
+  const shareBtn = container.querySelector<HTMLButtonElement>(".streak-share-btn");
+  if (shareBtn) {
+    shareBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      const n = Number(shareBtn.getAttribute("data-streak") ?? streak);
+      void copyFlexText(buildStreakFlexText(n)).then((ok) => {
+        showToast(ok ? "Streak flex copied. Drop it in the comments." : "Could not copy streak.");
+        if (ok) shareBtn.textContent = "Copied!";
+      });
+    });
+  }
+
+  const gossipBtn = container.querySelector<HTMLButtonElement>(".gossip-copy-btn");
+  if (gossipBtn) {
+    gossipBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      const id = gossipBtn.getAttribute("data-creature") ?? "";
+      const name = gossipBtn.getAttribute("data-name") ?? "visitor";
+      void copyFlexText(buildMigrationGossipText(name, id)).then((ok) => {
+        showToast(ok ? "Theory seed copied for the comments." : "Could not copy.");
+        if (ok) gossipBtn.textContent = "Copied!";
+      });
+    });
+  }
+}
+
+/** Pulse badge: "N NEW" + rare callout when present. */
+function buildNewBadge(creatureIds: string[]): string {
+  if (creatureIds.length === 0) {
+    return `<div class="badge-placeholder"></div>`;
+  }
+  const n = creatureIds.length;
+  let rareName: string | null = null;
+  for (const id of creatureIds) {
+    const c = creatureById(id);
+    if (c && (isSpecialRarity(c.rarity) || c.isOneOfOne)) {
+      rareName = c.name;
+      break;
+    }
+  }
+  const rareBit = rareName
+    ? `<span class="badge-rare"> including a rare!</span>`
+    : "";
+  return `<div class="badge badge--pulse" aria-live="polite"><span class="badge-count">${n} NEW</span>${rareBit}</div>`;
 }
 
 /** Storybook creature sheet as garden preview (object-fit crop). */
@@ -130,6 +210,18 @@ function openGame(e: MouseEvent) {
   } catch (err) {
     console.error("[splash] open game error:", err);
   }
+}
+
+function escapeSplash(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeSplashAttr(s: string): string {
+  return escapeSplash(s).replace(/'/g, "&#39;");
 }
 
 document.addEventListener("DOMContentLoaded", init);

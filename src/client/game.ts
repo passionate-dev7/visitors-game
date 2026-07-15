@@ -15,21 +15,37 @@ import type {
 import { ROSTER, BAIT_OPTIONS } from "../shared/constants";
 import {
   baitAttractsLine,
+  buildMigrationGossipText,
+  buildRareFlexText,
+  buildStreakFlexText,
+  copyFlexText,
   creatureSvg,
   hasRevealPlayed,
   isSpecialRarity,
   loadJustUnlocked,
+  loadSessionStreak,
+  migrationCompass,
   migrationHeading,
   playVisitReveal,
   rarityLabel,
+  renderEmptyGardenState,
+  renderTonightPolaroidStrip,
   stashJustUnlocked,
   stashPendingReveal,
+  stashSessionStreak,
+  streakFlameSvg,
   takePendingReveal,
   unseenCreatureIds,
 } from "./creatures";
 import { playSelect, playSuccess, unlockAudio } from "./audio";
 
 type ViewName = "collection" | "bait" | "migration";
+
+type GardenUiMeta = {
+  streak: number;
+  totalVisits: number;
+  hadNewThisSession: boolean;
+};
 
 async function init() {
   const container = document.getElementById("game-container");
@@ -53,9 +69,14 @@ async function init() {
 
     const collData: CollectionResponse = await collRes.json();
     let pending: VisitEvent[] = takePendingReveal();
+    let streak = loadSessionStreak();
+    let totalVisits = 0;
 
     if (initRes.ok) {
       const initData: InitResponse = await initRes.json();
+      streak = initData.garden.streak;
+      totalVisits = initData.garden.totalVisits;
+      stashSessionStreak(streak);
       if (initData.newVisits.length > 0) {
         stashPendingReveal(initData.newVisits);
         stashJustUnlocked(unseenCreatureIds(initData.newVisits));
@@ -68,12 +89,20 @@ async function init() {
     }
 
     const justUnlocked = new Set(loadJustUnlocked());
-    renderGameUI(container, collData, justUnlocked);
+    const meta: GardenUiMeta = {
+      streak,
+      totalVisits,
+      hadNewThisSession: justUnlocked.size > 0 || pending.length > 0,
+    };
+    renderGameUI(container, collData, justUnlocked, meta);
 
     if (pending.length > 0 && !hasRevealPlayed()) {
-      await playVisitReveal(pending);
-      // Re-render so NEW badges appear after sequential reveal writes unlocks.
-      renderGameUI(container, collData, new Set(loadJustUnlocked()));
+      await playVisitReveal(pending, { streak });
+      // Re-render so NEW badges + polaroid strip appear after sequential reveal.
+      renderGameUI(container, collData, new Set(loadJustUnlocked()), {
+        ...meta,
+        hadNewThisSession: true,
+      });
     }
   } catch (err) {
     console.error("[game] init error:", err);
@@ -81,9 +110,25 @@ async function init() {
   }
 }
 
-function renderGameUI(container: HTMLElement, collData: CollectionResponse, justUnlocked: Set<string>) {
+function renderGameUI(
+  container: HTMLElement,
+  collData: CollectionResponse,
+  justUnlocked: Set<string>,
+  meta: GardenUiMeta
+) {
   const collectedIds = new Set(collData.collection.map((e) => e.creatureId));
   const visitCounts = new Map(collData.collection.map((e) => [e.creatureId, e.visitCount]));
+  const streak = meta.streak;
+  const streakHot = streak >= 3;
+
+  const streakHeader =
+    streak > 0
+      ? `<div class="game-streak${streakHot ? " game-streak--hot" : ""}" data-streak="${streak}">
+          ${streakFlameSvg(streak)}
+          <span>${streakHot ? `Nights of bait: ${streak}` : `${streak}-day streak`}</span>
+          ${streakHot ? `<button type="button" class="streak-share-btn game-streak-share">Share</button>` : ""}
+        </div>`
+      : "";
 
   container.innerHTML = `
     <div class="game-ui">
@@ -101,6 +146,7 @@ function renderGameUI(container: HTMLElement, collData: CollectionResponse, just
           <img class="game-logo" src="assets/logo.png" width="44" height="44" alt="" />
           <h1>Your Garden</h1>
           <div class="completion">${collData.completionPercent}% of the field guide filled</div>
+          ${streakHeader}
         </div>
       </div>
 
@@ -112,7 +158,7 @@ function renderGameUI(container: HTMLElement, collData: CollectionResponse, just
 
       <div class="view-container">
         <div id="collection-view" class="view-panel active" role="tabpanel">
-          ${renderCollectionGrid(collectedIds, justUnlocked)}
+          ${renderCollectionView(collectedIds, justUnlocked, meta)}
         </div>
         <div id="bait-view" class="view-panel" role="tabpanel">
           ${renderBaitPicker()}
@@ -156,7 +202,7 @@ function renderGameUI(container: HTMLElement, collData: CollectionResponse, just
       if (creatureId) {
         unlockAudio();
         playSelect();
-        showCreatureDetail(creatureId, collectedIds, visitCounts);
+        showCreatureDetail(creatureId, collectedIds, visitCounts, streak);
       }
     });
   });
@@ -171,6 +217,57 @@ function renderGameUI(container: HTMLElement, collData: CollectionResponse, just
       }
     });
   });
+
+  container.querySelectorAll<HTMLButtonElement>(".gossip-copy-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      playSelect();
+      const id = btn.getAttribute("data-creature") ?? "";
+      const name = btn.getAttribute("data-name") ?? "visitor";
+      void copyFlexText(buildMigrationGossipText(name, id)).then((ok) => {
+        showToast(ok ? "Theory seed copied for the comments." : "Could not copy.");
+        if (ok) btn.textContent = "Copied!";
+      });
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>(".streak-share-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      playSelect();
+      const n = Number(btn.getAttribute("data-streak") ?? streak);
+      void copyFlexText(buildStreakFlexText(n > 0 ? n : streak)).then((ok) => {
+        showToast(ok ? "Streak flex copied. Drop it in the comments." : "Could not copy streak.");
+        if (ok) btn.textContent = "Copied!";
+      });
+    });
+  });
+}
+
+function renderCollectionView(
+  collectedIds: Set<string>,
+  justUnlocked: Set<string>,
+  meta: GardenUiMeta
+): string {
+  const unlocked = [...justUnlocked];
+  const strip =
+    unlocked.length > 0
+      ? renderTonightPolaroidStrip(unlocked, meta.streak)
+      : "";
+
+  // Too soon: nothing collected and no session unlocks.
+  const empty =
+    collectedIds.size === 0 && unlocked.length === 0 && meta.totalVisits === 0
+      ? renderEmptyGardenState()
+      : "";
+
+  return `
+    ${strip}
+    ${empty}
+    ${renderCollectionGrid(collectedIds, justUnlocked)}
+  `;
 }
 
 function renderCollectionGrid(collectedIds: Set<string>, justUnlocked: Set<string>): string {
@@ -218,10 +315,24 @@ function renderBaitPicker(): string {
 
 function renderMigrationTracker(): string {
   const migrants = ROSTER.filter((r) => r.isOneOfOne);
+  const gossipBlocks = migrants
+    .map((creature) => {
+      const dir = migrationCompass(creature.id);
+      const gossip = `The ${creature.name} was seen heading ${dir} — leave a theory in the comments.`;
+      return `
+        <div class="gossip-banner gossip-banner--migration" role="status">
+          <p class="gossip-line">${escapeGame(gossip)}</p>
+          <button type="button" class="gossip-copy-btn" data-creature="${escapeGameAttr(creature.id)}" data-name="${escapeGameAttr(creature.name)}">Copy theory seed</button>
+        </div>
+      `;
+    })
+    .join("");
+
   return `
     <div class="migration-container">
       <h2>Migratory Creatures</h2>
       <p>One-of-ones that wander garden to garden. Follow the path, then leave a comment if you spot them.</p>
+      ${gossipBlocks}
       <div class="migration-map" aria-hidden="true">
         <svg class="migration-map-svg" viewBox="0 0 320 72" xmlns="http://www.w3.org/2000/svg">
           <defs>
@@ -298,14 +409,18 @@ async function selectBait(baitId: string, container: HTMLElement) {
     }
 
     const data: BaitSelectResponse = await res.json();
+    stashSessionStreak(data.garden.streak);
     container.querySelectorAll<HTMLButtonElement>(".bait-option").forEach((btn) => {
       const on = btn.getAttribute("data-bait") === baitId;
       btn.classList.toggle("selected", on);
       btn.classList.toggle("bait-option--locked-in", on);
     });
     playSuccess();
+    const s = data.garden.streak;
     showToast(
-      `Bait set for tonight! Streak: ${data.garden.streak} day${data.garden.streak !== 1 ? "s" : ""}.`
+      s >= 3
+        ? `Bait set. Nights of bait: ${s}. The garden is listening.`
+        : `Bait set for tonight! Streak: ${s} day${s !== 1 ? "s" : ""}.`
     );
   } catch (err) {
     console.error("[game] select bait error:", err);
@@ -333,14 +448,31 @@ async function viewMigrationJourney(creatureId: string) {
 function showCreatureDetail(
   creatureId: string,
   collectedIds: Set<string>,
-  visitCounts: Map<string, number>
+  visitCounts: Map<string, number>,
+  streak: number
 ) {
   const creature = ROSTER.find((r) => r.id === creatureId);
   if (!creature) return;
 
   const collected = collectedIds.has(creatureId);
   const visits = visitCounts.get(creatureId) ?? 0;
-  const special = isSpecialRarity(creature.rarity);
+  const special = isSpecialRarity(creature.rarity) || creature.isOneOfOne;
+  const nights = streak > 0 ? streak : 1;
+
+  const flexBlock =
+    collected && special
+      ? `<div class="detail-polaroid">
+          <div class="polaroid-frame polaroid-frame--modal">
+            <div class="polaroid-photo">${creatureSvg(creature, "lg")}</div>
+            <div class="polaroid-meta">
+              <div class="reveal-name">${escapeGame(creature.name)}</div>
+              <div class="reveal-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
+              <div class="polaroid-caught">Caught in my garden · streak ${nights}</div>
+            </div>
+          </div>
+          <button type="button" class="flex-copy-btn" data-flex="${escapeGameAttr(buildRareFlexText(creature.name, nights))}">COPY FLEX</button>
+        </div>`
+      : "";
 
   const modalHtml = `
     <div class="modal-overlay">
@@ -353,6 +485,7 @@ function showCreatureDetail(
           <p><strong>Kind:</strong> ${creature.archetype}</p>
           <p><strong>Status:</strong> ${collected ? `Collected (${visits} visit${visits !== 1 ? "s" : ""})` : "Not yet seen"}</p>
         </div>
+        ${flexBlock}
         <button type="button" class="modal-close-btn">Close</button>
       </div>
     </div>
@@ -397,6 +530,8 @@ function showMigrationDetail(journey: MigratoryJourneyResponse) {
     ? `Currently with a gardener, arrived ${new Date(journey.current.arrivedAt).toLocaleString()}`
     : "Currently between gardens, waiting to move again";
 
+  const gossip = buildMigrationGossipText(journey.creature.name, journey.creature.id);
+
   const modalHtml = `
     <div class="modal-overlay">
       <div class="modal-content modal-content--special">
@@ -404,6 +539,10 @@ function showMigrationDetail(journey: MigratoryJourneyResponse) {
         <h2>${journey.creature.name}</h2>
         <p class="journey-status">${statusLine}</p>
         <p class="journey-heading">${journey.creature.name} is ${heading}</p>
+        <div class="gossip-banner gossip-banner--modal" role="status">
+          <p class="gossip-line">${escapeGame(gossip)}</p>
+          <button type="button" class="gossip-copy-btn" data-creature="${escapeGameAttr(journey.creature.id)}" data-name="${escapeGameAttr(journey.creature.name)}">Copy theory seed</button>
+        </div>
         <div class="journey-path-map" aria-hidden="true">
           <svg viewBox="0 0 320 48" xmlns="http://www.w3.org/2000/svg" class="journey-path-svg">
             ${pathLine}
@@ -432,10 +571,47 @@ function mountModal(html: string) {
   content?.addEventListener("click", (e) => e.stopPropagation());
   const closeBtn = overlay.querySelector(".modal-close-btn");
   closeBtn?.addEventListener("click", closeModal);
+
+  overlay.querySelectorAll<HTMLButtonElement>(".gossip-copy-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      const id = btn.getAttribute("data-creature") ?? "";
+      const name = btn.getAttribute("data-name") ?? "visitor";
+      void copyFlexText(buildMigrationGossipText(name, id)).then((ok) => {
+        showToast(ok ? "Theory seed copied for the comments." : "Could not copy.");
+        if (ok) btn.textContent = "Copied!";
+      });
+    });
+  });
+
+  overlay.querySelectorAll<HTMLButtonElement>(".flex-copy-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      const text = btn.getAttribute("data-flex") ?? "";
+      void copyFlexText(text).then((ok) => {
+        showToast(ok ? "Flex copied. Paste into a comment." : "Could not copy.");
+        if (ok) btn.textContent = "COPIED!";
+      });
+    });
+  });
 }
 
 function closeModal() {
   document.querySelector(".modal-overlay")?.remove();
+}
+
+function escapeGame(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeGameAttr(s: string): string {
+  return escapeGame(s).replace(/'/g, "&#39;");
 }
 
 document.addEventListener("DOMContentLoaded", init);
