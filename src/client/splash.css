@@ -268,13 +268,42 @@ body {
   }
 }
 
-.reveal-cards {
+.reveal-cards,
+.reveal-seq {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
   perspective: 800px;
+  min-height: 200px;
+  align-items: center;
+}
+
+.reveal-progress {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  min-height: 10px;
+}
+
+.reveal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(245, 239, 224, 0.28);
+  border: 1px solid rgba(245, 239, 224, 0.45);
+}
+
+.reveal-dot--on {
+  background: #f5d76e;
+  border-color: #f5efe0;
+  box-shadow: 0 0 6px rgba(245, 215, 110, 0.55);
+}
+
+.reveal-dot--done {
+  background: rgba(245, 239, 224, 0.65);
 }
 
 .reveal-card {
@@ -284,6 +313,16 @@ body {
   transform: rotateY(90deg) scale(0.85);
   animation: card-flip-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   transform-style: preserve-3d;
+}
+
+.reveal-card--solo {
+  width: 180px;
+  height: 230px;
+}
+
+.reveal-card--solo .reveal-art svg {
+  width: 120px;
+  height: 120px;
 }
 
 @keyframes card-flip-in {

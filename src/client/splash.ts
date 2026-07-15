@@ -11,8 +11,11 @@ import {
   creatureById,
   creatureSvg,
   playVisitReveal,
+  stashJustUnlocked,
   stashPendingReveal,
+  unseenCreatureIds,
 } from "./creatures";
+import { unlockAudio } from "./audio";
 
 /** Hand-inked flame glyph (no emoji per spec §9). */
 const FLAME_ICON_SVG = `<svg class="streak-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -39,11 +42,13 @@ async function init() {
     // Persist visits for game entry (init updates lastVisitTs, so game cannot re-fetch them).
     if (data.newVisits.length > 0) {
       stashPendingReveal(data.newVisits);
+      stashJustUnlocked(unseenCreatureIds(data.newVisits));
     }
 
     renderSplashCard(container, data);
 
     if (data.newVisits.length > 0) {
+      unlockAudio();
       await playVisitReveal(data.newVisits);
     }
   } catch (err) {
@@ -150,6 +155,7 @@ function buildGardenThumbnail(newVisits: VisitEvent[]): string {
 
 function openGame(e: MouseEvent) {
   try {
+    unlockAudio();
     requestExpandedMode(e, "game");
   } catch (err) {
     console.error("[splash] open game error:", err);

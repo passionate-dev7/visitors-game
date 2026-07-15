@@ -5,6 +5,7 @@
 
 import type { Creature, RarityTier, VisitEvent, BaitType } from "../shared/types";
 import { ROSTER } from "../shared/constants";
+import { playChime, playRustle, playSparkle, unlockAudio } from "./audio";
 
 const INK = "#2b2233";
 
@@ -198,13 +199,58 @@ export function archetypesForBait(bait: BaitType): string[] {
 export function baitAttractsLine(bait: BaitType): string {
   const list = archetypesForBait(bait);
   if (list.length === 0) return "Quiet night in the garden";
-  if (list.length === 1) return `Draws ${list[0]}`;
-  if (list.length === 2) return `Draws ${list[0]} and ${list[1]}`;
-  return `Draws ${list.slice(0, -1).join(", ")}, and ${list[list.length - 1]}`;
+  if (list.length === 1) return `Attracts ${list[0]}`;
+  if (list.length === 2) return `Attracts ${list[0]} & ${list[1]}`;
+  return `Attracts ${list.slice(0, -1).join(", ")} & ${list[list.length - 1]}`;
 }
 
 const REVEAL_VISITS_KEY = "visitors_pending_reveal";
 const REVEAL_PLAYED_KEY = "visitors_reveal_played";
+const JUST_UNLOCKED_KEY = "visitors_just_unlocked";
+
+/** Prefer visit.unseen; fall back to all visit creature ids. */
+export function unseenCreatureIds(visits: VisitEvent[]): string[] {
+  const flagged = visits.filter((v) => v.unseen).map((v) => v.creatureId);
+  if (flagged.length > 0) return [...new Set(flagged)];
+  return [...new Set(visits.map((v) => v.creatureId))];
+}
+
+export function stashJustUnlocked(ids: string[]): void {
+  try {
+    if (ids.length === 0) return;
+    const prev = loadJustUnlocked();
+    const merged = [...new Set([...prev, ...ids])];
+    sessionStorage.setItem(JUST_UNLOCKED_KEY, JSON.stringify(merged));
+  } catch (err) {
+    console.error("[creatures] stashJustUnlocked failed:", err);
+  }
+}
+
+export function loadJustUnlocked(): string[] {
+  try {
+    const raw = sessionStorage.getItem(JUST_UNLOCKED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as string[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Flavor direction for migratory map copy (stable per creature id). */
+export function migrationHeading(creatureId: string): string {
+  const dirs = [
+    "heading east through the hollows",
+    "heading north along the ridge",
+    "heading west over the creek",
+    "heading south into the meadow",
+    "drifting east along the hedgerow",
+    "winding north past the old well",
+  ];
+  let h = 0;
+  for (let i = 0; i < creatureId.length; i++) h = (h + creatureId.charCodeAt(i) * (i + 1)) % 997;
+  return dirs[h % dirs.length]!;
+}
 
 /** Stash new visits so game can reveal after splash already consumed /api/init. */
 export function stashPendingReveal(visits: VisitEvent[]): void {
@@ -247,8 +293,8 @@ export function hasRevealPlayed(): boolean {
 }
 
 /**
- * Full-screen visit reveal: rustle intro, then staggered card flips.
- * Plays once per page load (session flag). Returns a promise that resolves on dismiss.
+ * Full-screen sequential visit reveal: one creature card at a time with
+ * rarity sparkle. Plays once per page load (session flag).
  */
 export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
   if (visits.length === 0 || hasRevealPlayed()) {
@@ -264,52 +310,41 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
     return Promise.resolve();
   }
 
+  stashJustUnlocked(unseenCreatureIds(visits));
   markRevealPlayed();
 
   return new Promise((resolve) => {
+    unlockAudio();
+    playRustle();
+
     const overlay = document.createElement("div");
     overlay.className = "reveal-overlay";
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-label", "New visitors");
 
-    const cardsHtml = creatures
-      .map((creature, i) => {
-        const special = isSpecialRarity(creature.rarity);
-        return `
-          <div class="reveal-card ${special ? "reveal-card--special" : ""}" style="animation-delay: ${400 + i * 400}ms">
-            <div class="reveal-card-inner">
-              <div class="reveal-card-face reveal-card-back" aria-hidden="true">
-                <div class="reveal-card-pattern"></div>
-              </div>
-              <div class="reveal-card-face reveal-card-front">
-                ${special ? `<div class="reveal-sparkles" aria-hidden="true"></div>` : ""}
-                <div class="reveal-art">${creatureSvg(creature, "lg")}</div>
-                <div class="reveal-name">${escapeHtml(creature.name)}</div>
-                <div class="reveal-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
-              </div>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
-
     overlay.innerHTML = `
       <div class="reveal-stage">
         <p class="reveal-whisper">Something rustled in the grass...</p>
-        <div class="reveal-cards">${cardsHtml}</div>
-        <button type="button" class="reveal-dismiss">Tap to continue</button>
+        <div class="reveal-seq" aria-live="polite"></div>
+        <div class="reveal-progress" aria-hidden="true"></div>
+        <button type="button" class="reveal-dismiss">Tap for next</button>
       </div>
     `;
 
     document.body.appendChild(overlay);
+    const seq = overlay.querySelector(".reveal-seq") as HTMLElement;
+    const progress = overlay.querySelector(".reveal-progress") as HTMLElement;
+    const dismissBtn = overlay.querySelector(".reveal-dismiss") as HTMLButtonElement;
 
-    // Whisper fades, cards animate via CSS; auto-advance after last card + pause.
-    const autoMs = 900 + creatures.length * 400 + 2200;
+    let index = 0;
     let settled = false;
+    let autoTimer = 0;
+    const CARD_MS = 1800;
 
     const finish = () => {
       if (settled) return;
       settled = true;
+      window.clearTimeout(autoTimer);
       overlay.classList.add("reveal-overlay--out");
       window.setTimeout(() => {
         overlay.remove();
@@ -317,19 +352,65 @@ export function playVisitReveal(visits: VisitEvent[]): Promise<void> {
       }, 320);
     };
 
-    const dismissBtn = overlay.querySelector(".reveal-dismiss");
-    dismissBtn?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      finish();
-    });
-    overlay.addEventListener("click", finish);
+    const showCard = (i: number) => {
+      const creature = creatures[i];
+      if (!creature) {
+        finish();
+        return;
+      }
+      const special = isSpecialRarity(creature.rarity);
+      seq.innerHTML = `
+        <div class="reveal-card reveal-card--solo ${special ? "reveal-card--special" : ""}">
+          <div class="reveal-card-inner">
+            <div class="reveal-card-face reveal-card-front">
+              ${special ? `<div class="reveal-sparkles" aria-hidden="true"></div>` : ""}
+              <div class="reveal-art">${creatureSvg(creature, "lg")}</div>
+              <div class="reveal-name">${escapeHtml(creature.name)}</div>
+              <div class="reveal-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+      progress.innerHTML = creatures
+        .map((_, di) => `<span class="reveal-dot ${di === i ? "reveal-dot--on" : di < i ? "reveal-dot--done" : ""}"></span>`)
+        .join("");
+      progress.setAttribute("aria-label", `${i + 1} of ${creatures.length}`);
+      dismissBtn.textContent = i < creatures.length - 1 ? "Tap for next" : "Tap to continue";
 
-    // Show dismiss after first card lands.
+      playChime();
+      if (special) playSparkle();
+
+      window.clearTimeout(autoTimer);
+      autoTimer = window.setTimeout(() => advance(), CARD_MS);
+    };
+
+    const advance = () => {
+      if (settled) return;
+      if (index >= creatures.length - 1) {
+        finish();
+        return;
+      }
+      index += 1;
+      showCard(index);
+    };
+
+    // Whisper, then first card.
     window.setTimeout(() => {
       overlay.classList.add("reveal-overlay--ready");
-    }, 700);
+      showCard(0);
+    }, 650);
 
-    window.setTimeout(finish, autoMs);
+    dismissBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (index >= creatures.length - 1) finish();
+      else advance();
+    });
+    overlay.addEventListener("click", (e) => {
+      if (e.target === dismissBtn) return;
+      if (!overlay.classList.contains("reveal-overlay--ready")) return;
+      if (index >= creatures.length - 1) finish();
+      else advance();
+    });
   });
 }
 
