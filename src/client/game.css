@@ -708,6 +708,39 @@ body {
   transform: scale(0.99);
 }
 
+.overnight-btn {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px 14px;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1.5px dashed rgba(43, 34, 51, 0.35);
+  background: rgba(43, 34, 51, 0.06);
+  color: #2b2233;
+  font-family: Georgia, "Palatino Linotype", serif;
+  font-size: 0.95em;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.overnight-btn:hover:not(:disabled) {
+  background: rgba(43, 34, 51, 0.12);
+}
+
+.overnight-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.overnight-hint {
+  margin-top: 8px;
+  font-size: 0.8em;
+  color: #5a4d3a;
+  font-style: italic;
+  line-height: 1.35;
+}
+
 .bait-label {
   font-weight: 700;
   color: #2b2233;
@@ -1334,4 +1367,343 @@ body {
 .reveal-card--polaroid .reveal-art svg {
   width: 110px;
   height: 110px;
+}
+
+/* —— Playable garden —— */
+.game-ui--play {
+  background: linear-gradient(180deg, #1e281c 0%, #2a3324 40%, #f4ecd6 40%);
+}
+
+.play-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  color: #f5efe0;
+  border-bottom: 1px solid rgba(245, 239, 224, 0.12);
+  flex: 0 0 auto;
+}
+
+.play-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.play-header h1 {
+  font-size: 1.05rem;
+  margin: 0;
+  color: #f5efe0;
+  line-height: 1.15;
+}
+
+.play-header .completion {
+  font-size: 0.72rem;
+  color: rgba(245, 239, 224, 0.7);
+  margin: 0;
+}
+
+.play-header-right .game-streak {
+  font-size: 0.78rem;
+  color: #f5efe0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.play-challenge-banner {
+  flex: 0 0 auto;
+  padding: 5px 12px 7px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-style: italic;
+  color: #f5d76e;
+  background: rgba(20, 24, 16, 0.55);
+  border-bottom: 1px solid rgba(201, 162, 39, 0.28);
+  letter-spacing: 0.01em;
+}
+
+.game-ui--play .game-tabs {
+  background: rgba(20, 28, 18, 0.55);
+  border-bottom: 1px solid rgba(245, 239, 224, 0.1);
+}
+
+.game-ui--play .tab-btn {
+  color: rgba(245, 239, 224, 0.7);
+  background: transparent;
+  border: none;
+}
+
+.game-ui--play .tab-btn.active {
+  color: #f5efe0;
+  border-bottom: 2px solid #c9a227;
+}
+
+.game-ui--play .view-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: #f4ecd6;
+}
+
+.game-ui--play #play-view {
+  background: #1a2218;
+  padding: 8px;
+  overflow: hidden;
+}
+
+.play-footer {
+  flex: 0 0 auto;
+  padding: 8px 12px 10px;
+  background: #f4ecd6;
+  border-top: 1px solid rgba(43, 34, 51, 0.12);
+}
+
+.play-footer .overnight-btn {
+  margin-top: 0;
+  background: rgba(43, 34, 51, 0.08);
+}
+
+.garden-play {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+
+.garden-challenge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(201, 162, 39, 0.45);
+  background: linear-gradient(165deg, rgba(40, 36, 20, 0.85) 0%, rgba(28, 32, 18, 0.9) 100%);
+  color: #efe4c8;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.garden-challenge-label {
+  color: rgba(245, 215, 110, 0.85);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.garden-challenge-text {
+  font-style: italic;
+  color: #f5efe0;
+}
+
+.garden-challenge-progress {
+  font-weight: 700;
+  color: #f5d76e;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 215, 110, 0.4);
+  background: rgba(201, 162, 39, 0.18);
+  font-variant-numeric: tabular-nums;
+}
+
+.garden-challenge--done {
+  border-color: rgba(100, 180, 90, 0.55);
+  background: linear-gradient(165deg, rgba(24, 40, 22, 0.9) 0%, rgba(20, 32, 18, 0.92) 100%);
+}
+
+.garden-challenge--done .garden-challenge-progress {
+  color: #b8e89a;
+  border-color: rgba(140, 200, 110, 0.5);
+  background: rgba(80, 140, 60, 0.25);
+}
+
+.garden-toolbar {
+  display: flex;
+  gap: 6px;
+}
+
+.gtool {
+  flex: 1;
+  min-height: 40px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(245, 239, 224, 0.25);
+  background: rgba(245, 239, 224, 0.08);
+  color: #f5efe0;
+  font-family: Georgia, serif;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gtool.active {
+  background: rgba(201, 162, 39, 0.28);
+  border-color: #c9a227;
+  color: #fff8e0;
+}
+
+.garden-bait-row {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.gbait {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 56px;
+  min-height: 44px;
+  padding: 6px 4px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(245, 239, 224, 0.2);
+  background: rgba(0, 0, 0, 0.2);
+  color: #efe4c8;
+  cursor: pointer;
+  font-family: Georgia, serif;
+}
+
+.gbait.selected {
+  border-color: #c9a227;
+  background: rgba(201, 162, 39, 0.22);
+  box-shadow: 0 0 0 1px rgba(201, 162, 39, 0.4);
+}
+
+.gbait-icon {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.gbait-name {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.garden-stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.garden-canvas {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(245, 239, 224, 0.2);
+  touch-action: none;
+  cursor: crosshair;
+  background: #1a2430;
+}
+
+.garden-hint {
+  margin-top: 6px;
+  font-size: 0.72rem;
+  color: rgba(245, 239, 224, 0.65);
+  font-style: italic;
+  text-align: center;
+  line-height: 1.3;
+  padding: 0 4px;
+  transition: color 0.2s ease, opacity 0.2s ease;
+}
+
+.garden-hint--flash {
+  color: #f5d76e;
+  opacity: 1;
+}
+
+.garden-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  font-size: 0.78rem;
+  color: #efe4c8;
+  font-weight: 600;
+}
+
+.garden-status b {
+  color: #f5d76e;
+}
+
+.garden-status .gstat.combo {
+  color: #ffd76a;
+  animation: combo-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes combo-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+    text-shadow: 0 0 8px rgba(255, 215, 106, 0.45);
+  }
+}
+
+.guide-intro {
+  padding: 10px 12px 0;
+  font-size: 0.85rem;
+  color: #5a4d3a;
+  font-style: italic;
+}
+
+.detail-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 16, 12, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  padding: 16px;
+}
+
+.detail-card {
+  background: #f8f4e8;
+  border: 1.5px solid #2b2233;
+  border-radius: 14px;
+  padding: 16px;
+  max-width: 320px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+}
+
+.detail-card h2 {
+  margin: 8px 0 4px;
+  font-size: 1.15rem;
+}
+
+.detail-close {
+  margin-top: 12px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1.5px solid #2b2233;
+  background: #efe4c8;
+  font-family: Georgia, serif;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.journey-list {
+  text-align: left;
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 0.85rem;
+  color: #4a4035;
 }

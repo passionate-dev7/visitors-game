@@ -1,22 +1,20 @@
 /**
- * VISITORS game view (spec §12, §10).
- * Collection grid with creature SVG art, bait picker, migration tracker,
- * and visit reveal when pending visitors exist.
+ * VISITORS game view — playable garden first, field guide second.
+ * Primary loop: place bait piles, photograph critters, pet them so they pose.
+ * Overnight rolls still power retention; this is what you DO on open.
  */
 
 import { showToast } from "@devvit/web/client";
 import type {
-  BaitSelectResponse,
   CollectionResponse,
   InitResponse,
   MigratoryJourneyResponse,
   VisitEvent,
+  BaitType,
 } from "../shared/types";
-import { ROSTER, BAIT_OPTIONS } from "../shared/constants";
+import { ROSTER, BAIT_OPTIONS, TOTAL_CREATURES } from "../shared/constants";
 import {
-  baitAttractsLine,
   buildMigrationGossipText,
-  buildRareFlexText,
   buildStreakFlexText,
   copyFlexText,
   creatureSvg,
@@ -28,8 +26,6 @@ import {
   migrationHeading,
   playVisitReveal,
   rarityLabel,
-  renderEmptyGardenState,
-  renderTonightPolaroidStrip,
   stashJustUnlocked,
   stashPendingReveal,
   stashSessionStreak,
@@ -38,14 +34,11 @@ import {
   unseenCreatureIds,
 } from "./creatures";
 import { playSelect, playSuccess, unlockAudio } from "./audio";
+import { mountGardenPlay } from "./gardenPlay";
 
-type ViewName = "collection" | "bait" | "migration";
+type ViewName = "play" | "collection" | "migration";
 
-type GardenUiMeta = {
-  streak: number;
-  totalVisits: number;
-  hadNewThisSession: boolean;
-};
+let unmountPlay: (() => void) | null = null;
 
 async function init() {
   const container = document.getElementById("game-container");
@@ -55,27 +48,34 @@ async function init() {
   }
 
   try {
-    // Collection for the grid; init for any visits if splash did not run first.
     const [collRes, initRes] = await Promise.all([
       fetch("/api/collection", { method: "GET" }),
       fetch("/api/init", { method: "GET" }),
     ]);
 
-    if (!collRes.ok) {
-      console.error("[game] /api/collection returned", collRes.status);
-      container.innerHTML = `<div class="error-banner">Failed to load collection</div>`;
-      return;
+    // Offline / preview: still mount the playground so the game is playable
+    // without Reddit (static host, local smoke). Live sub uses real Redis.
+    let collData: CollectionResponse = {
+      collection: [],
+      distinctSpecies: 0,
+      completionPercent: 0,
+    };
+    if (collRes.ok) {
+      collData = await collRes.json();
+    } else {
+      console.error("[game] /api/collection returned", collRes.status, "(demo garden mode)");
     }
 
-    const collData: CollectionResponse = await collRes.json();
     let pending: VisitEvent[] = takePendingReveal();
     let streak = loadSessionStreak();
     let totalVisits = 0;
+    let currentBaitId: BaitType = "seed";
 
     if (initRes.ok) {
       const initData: InitResponse = await initRes.json();
       streak = initData.garden.streak;
       totalVisits = initData.garden.totalVisits;
+      currentBaitId = initData.garden.currentBaitId;
       stashSessionStreak(streak);
       if (initData.newVisits.length > 0) {
         stashPendingReveal(initData.newVisits);
@@ -85,125 +85,116 @@ async function init() {
         }
       }
     } else {
-      console.error("[game] /api/init returned", initRes.status);
+      console.error("[game] /api/init returned", initRes.status, "(demo garden mode)");
     }
 
     const justUnlocked = new Set(loadJustUnlocked());
-    const meta: GardenUiMeta = {
-      streak,
-      totalVisits,
-      hadNewThisSession: justUnlocked.size > 0 || pending.length > 0,
-    };
-    renderGameUI(container, collData, justUnlocked, meta);
 
     if (pending.length > 0 && !hasRevealPlayed()) {
+      unlockAudio();
       await playVisitReveal(pending, { streak });
-      // Re-render so NEW badges + polaroid strip appear after sequential reveal.
-      renderGameUI(container, collData, new Set(loadJustUnlocked()), {
-        ...meta,
-        hadNewThisSession: true,
-      });
     }
+
+    renderShell(container, collData, {
+      streak,
+      totalVisits,
+      pending,
+      justUnlocked,
+      currentBaitId,
+    });
   } catch (err) {
     console.error("[game] init error:", err);
     container.innerHTML = `<div class="error-banner">Error: ${err instanceof Error ? err.message : "unknown"}</div>`;
   }
 }
 
-function renderGameUI(
-  container: HTMLElement,
-  collData: CollectionResponse,
-  justUnlocked: Set<string>,
-  meta: GardenUiMeta
-) {
-  const collectedIds = new Set(collData.collection.map((e) => e.creatureId));
-  const visitCounts = new Map(collData.collection.map((e) => [e.creatureId, e.visitCount]));
+type ShellMeta = {
+  streak: number;
+  totalVisits: number;
+  pending: VisitEvent[];
+  justUnlocked: Set<string>;
+  currentBaitId: BaitType;
+};
+
+function renderShell(container: HTMLElement, collData: CollectionResponse, meta: ShellMeta) {
+  if (unmountPlay) {
+    unmountPlay();
+    unmountPlay = null;
+  }
+
   const streak = meta.streak;
   const streakHot = streak >= 3;
-
-  const streakHeader =
-    streak > 0
-      ? `<div class="game-streak${streakHot ? " game-streak--hot" : ""}" data-streak="${streak}">
-          ${streakFlameSvg(streak)}
-          <span>${streakHot ? `Nights of bait: ${streak}` : `${streak}-day streak`}</span>
-          ${streakHot ? `<button type="button" class="streak-share-btn game-streak-share">Share</button>` : ""}
-        </div>`
-      : "";
+  const pct = collData.completionPercent;
 
   container.innerHTML = `
-    <div class="game-ui">
-      <div class="game-header">
-        <img
-          class="game-header-art"
-          src="assets/art/creatures-sheet.png"
-          alt=""
-          width="720"
-          height="92"
-          decoding="async"
-        />
-        <div class="game-header-veil" aria-hidden="true"></div>
-        <div class="game-header-content">
-          <img class="game-logo" src="assets/logo.png" width="44" height="44" alt="" />
-          <h1>Your Garden</h1>
-          <div class="completion">${collData.completionPercent}% of the field guide filled</div>
-          ${streakHeader}
+    <div class="game-ui game-ui--play">
+      <header class="play-header">
+        <div class="play-header-left">
+          <img class="game-logo" src="assets/logo.png" width="36" height="36" alt="" />
+          <div>
+            <h1>Your Garden</h1>
+            <div class="completion">${pct}% field guide · ${meta.totalVisits} visits</div>
+          </div>
         </div>
-      </div>
+        <div class="play-header-right">
+          ${
+            streak > 0
+              ? `<div class="game-streak${streakHot ? " game-streak--hot" : ""}">${streakFlameSvg(streak)} ${streakHot ? `Nights: ${streak}` : `${streak}d`}</div>`
+              : ""
+          }
+        </div>
+      </header>
+      <div class="play-challenge-banner" role="status">Tonight's challenge: photograph 2 rares</div>
 
       <div class="game-tabs" role="tablist">
-        <button type="button" class="tab-btn active" data-view="collection" role="tab" aria-selected="true">Collection</button>
-        <button type="button" class="tab-btn" data-view="bait" role="tab" aria-selected="false">Tonight's Bait</button>
+        <button type="button" class="tab-btn active" data-view="play" role="tab" aria-selected="true">Play</button>
+        <button type="button" class="tab-btn" data-view="collection" role="tab" aria-selected="false">Field guide</button>
         <button type="button" class="tab-btn" data-view="migration" role="tab" aria-selected="false">Migration</button>
       </div>
 
       <div class="view-container">
-        <div id="collection-view" class="view-panel active" role="tabpanel">
-          ${renderCollectionView(collectedIds, justUnlocked, meta)}
-        </div>
-        <div id="bait-view" class="view-panel" role="tabpanel">
-          ${renderBaitPicker()}
+        <div id="play-view" class="view-panel active" role="tabpanel"></div>
+        <div id="collection-view" class="view-panel" role="tabpanel">
+          ${renderCollectionView(collData, meta.justUnlocked)}
         </div>
         <div id="migration-view" class="view-panel" role="tabpanel">
           ${renderMigrationTracker()}
         </div>
       </div>
+
+      <div class="play-footer">
+        <button type="button" class="overnight-btn" data-action="simulate-overnight">Skip to morning</button>
+      </div>
     </div>
   `;
 
-  container.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const view = btn.getAttribute("data-view");
-      if (view === "collection" || view === "bait" || view === "migration") {
-        unlockAudio();
-        playSelect();
-        switchView(container, view);
-      }
-    });
+  const playHost = container.querySelector<HTMLElement>("#play-view")!;
+  unmountPlay = mountGardenPlay(playHost, {
+    collection: collData.collection,
+    pending: meta.pending,
+    streak,
+    currentBaitId: meta.currentBaitId,
   });
 
-  container.querySelectorAll<HTMLButtonElement>(".bait-option").forEach((btn) => {
+  container.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const baitId = btn.getAttribute("data-bait");
-      if (baitId) {
-        btn.classList.remove("bait-option--pop");
-        // Force reflow so the pop animation restarts on every tap.
-        void btn.offsetWidth;
-        btn.classList.add("bait-option--pop");
-        unlockAudio();
-        playSelect();
-        void selectBait(baitId, container);
-      }
+      const view = btn.getAttribute("data-view") as ViewName | null;
+      if (!view) return;
+      unlockAudio();
+      playSelect();
+      switchView(container, view);
     });
   });
 
   container.querySelectorAll<HTMLElement>(".creature-cell").forEach((cell) => {
     cell.addEventListener("click", () => {
       const creatureId = cell.getAttribute("data-creature");
-      if (creatureId) {
-        unlockAudio();
-        playSelect();
-        showCreatureDetail(creatureId, collectedIds, visitCounts, streak);
-      }
+      if (!creatureId) return;
+      unlockAudio();
+      playSelect();
+      const collected = new Set(collData.collection.map((e) => e.creatureId));
+      const counts = new Map(collData.collection.map((e) => [e.creatureId, e.visitCount]));
+      showCreatureDetail(creatureId, collected, counts, streak);
     });
   });
 
@@ -232,45 +223,37 @@ function renderGameUI(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>(".streak-share-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
+  const overnightBtn = container.querySelector<HTMLButtonElement>(".overnight-btn");
+  if (overnightBtn) {
+    overnightBtn.addEventListener("click", () => {
       unlockAudio();
       playSelect();
-      const n = Number(btn.getAttribute("data-streak") ?? streak);
-      void copyFlexText(buildStreakFlexText(n > 0 ? n : streak)).then((ok) => {
-        showToast(ok ? "Streak flex copied. Drop it in the comments." : "Could not copy streak.");
-        if (ok) btn.textContent = "Copied!";
+      void simulateOvernight(overnightBtn);
+    });
+  }
+
+  if (streakHot) {
+    const share = container.querySelector<HTMLButtonElement>(".streak-share-btn");
+    share?.addEventListener("click", () => {
+      void copyFlexText(buildStreakFlexText(streak)).then((ok) => {
+        showToast(ok ? "Streak flex copied." : "Could not copy.");
       });
     });
+  }
+}
+
+function switchView(container: HTMLElement, newView: ViewName) {
+  container.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((btn) => {
+    const on = btn.getAttribute("data-view") === newView;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
   });
+  container.querySelectorAll(".view-panel").forEach((panel) => panel.classList.remove("active"));
+  container.querySelector(`#${newView}-view`)?.classList.add("active");
 }
 
-function renderCollectionView(
-  collectedIds: Set<string>,
-  justUnlocked: Set<string>,
-  meta: GardenUiMeta
-): string {
-  const unlocked = [...justUnlocked];
-  const strip =
-    unlocked.length > 0
-      ? renderTonightPolaroidStrip(unlocked, meta.streak)
-      : "";
-
-  // Too soon: nothing collected and no session unlocks.
-  const empty =
-    collectedIds.size === 0 && unlocked.length === 0 && meta.totalVisits === 0
-      ? renderEmptyGardenState()
-      : "";
-
-  return `
-    ${strip}
-    ${empty}
-    ${renderCollectionGrid(collectedIds, justUnlocked)}
-  `;
-}
-
-function renderCollectionGrid(collectedIds: Set<string>, justUnlocked: Set<string>): string {
+function renderCollectionView(collData: CollectionResponse, justUnlocked: Set<string>): string {
+  const collectedIds = new Set(collData.collection.map((e) => e.creatureId));
   const grid = ROSTER.map((creature) => {
     const collected = collectedIds.has(creature.id);
     const special = collected && isSpecialRarity(creature.rarity);
@@ -278,38 +261,18 @@ function renderCollectionGrid(collectedIds: Set<string>, justUnlocked: Set<strin
     const art = collected
       ? creatureSvg(creature, "sm", { className: special ? "art-special" : "" })
       : creatureSvg(creature, "sm", { silhouette: true });
-
     return `
       <button type="button" class="creature-cell ${collected ? "collected" : "uncollected"}${special ? " creature-cell--special" : ""}${isNew ? " creature-cell--new" : ""}" data-creature="${creature.id}">
         ${isNew ? `<span class="creature-new-badge">NEW</span>` : ""}
         <div class="creature-icon">${art}</div>
         <div class="creature-name">${creature.name}</div>
         <div class="creature-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
-      </button>
-    `;
+      </button>`;
   }).join("");
 
-  return `<div class="collection-grid">${grid}</div>`;
-}
-
-function renderBaitPicker(): string {
   return `
-    <div class="bait-container">
-      <h2>Select Tonight's Bait</h2>
-      <p class="bait-intro">Set it before you go. Visitors arrive while you are away.</p>
-      ${Object.entries(BAIT_OPTIONS)
-        .map(([key, opt]) => {
-          const attracts = baitAttractsLine(opt.type);
-          return `
-        <button type="button" class="bait-option" data-bait="${key}">
-          <div class="bait-label">${opt.label}</div>
-          <div class="bait-attracts">${attracts}</div>
-          <div class="bait-multiplier">Rare weight x${opt.rareWeightMultiplier}</div>
-        </button>
-      `;
-        })
-        .join("")}
-    </div>
+    <p class="guide-intro">${collData.distinctSpecies}/${TOTAL_CREATURES} species logged. Photograph them in Play to feel the hunt.</p>
+    <div class="collection-grid">${grid}</div>
   `;
 }
 
@@ -318,113 +281,59 @@ function renderMigrationTracker(): string {
   const gossipBlocks = migrants
     .map((creature) => {
       const dir = migrationCompass(creature.id);
-      const gossip = `The ${creature.name} was seen heading ${dir} — leave a theory in the comments.`;
       return `
         <div class="gossip-banner gossip-banner--migration" role="status">
-          <p class="gossip-line">${escapeGame(gossip)}</p>
-          <button type="button" class="gossip-copy-btn" data-creature="${escapeGameAttr(creature.id)}" data-name="${escapeGameAttr(creature.name)}">Copy theory seed</button>
-        </div>
-      `;
+          <p class="gossip-line">The ${creature.name} was seen heading ${dir}.</p>
+          <button type="button" class="gossip-copy-btn" data-creature="${escapeAttr(creature.id)}" data-name="${escapeAttr(creature.name)}">Copy theory seed</button>
+        </div>`;
     })
     .join("");
 
   return `
     <div class="migration-container">
-      <h2>Migratory Creatures</h2>
-      <p>One-of-ones that wander garden to garden. Follow the path, then leave a comment if you spot them.</p>
+      <h2>Migratory creatures</h2>
+      <p>One-of-ones that wander garden to garden. Spot them in Play, then argue in the comments.</p>
       ${gossipBlocks}
-      <div class="migration-map" aria-hidden="true">
-        <svg class="migration-map-svg" viewBox="0 0 320 72" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <linearGradient id="migpath" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stop-color="#8a7a4a"/>
-              <stop offset="100%" stop-color="#c9a227"/>
-            </linearGradient>
-          </defs>
-          <path d="M12 48 Q48 18 96 40 T180 28 T260 44 T308 22" fill="none" stroke="url(#migpath)" stroke-width="2.2" stroke-dasharray="4 3" stroke-linecap="round"/>
-          <circle cx="12" cy="48" r="5" fill="#efe4c8" stroke="#2b2233" stroke-width="1.2"/>
-          <circle cx="96" cy="40" r="5" fill="#efe4c8" stroke="#2b2233" stroke-width="1.2"/>
-          <circle cx="180" cy="28" r="5" fill="#efe4c8" stroke="#2b2233" stroke-width="1.2"/>
-          <circle cx="260" cy="44" r="5" fill="#efe4c8" stroke="#2b2233" stroke-width="1.2"/>
-          <circle cx="308" cy="22" r="6" fill="#f5d76e" stroke="#2b2233" stroke-width="1.4"/>
-          <path d="M300 16 L312 22 L300 28" fill="none" stroke="#2b2233" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <div class="migration-map-caption">Gardens along the route &middot; heading east</div>
-      </div>
       <div class="migratory-list">
         ${migrants
-          .map((creature) => {
-            const heading = migrationHeading(creature.id);
-            return `
+          .map(
+            (creature) => `
           <button type="button" class="migratory-item" data-creature="${creature.id}">
             <div class="migratory-art">${creatureSvg(creature, "md")}</div>
             <div class="migratory-text">
               <div class="migratory-name">${creature.name}</div>
-              <div class="migratory-heading">${creature.name} is ${heading}</div>
-              <div class="migratory-affinity">Loves ${creature.baitAffinity.join(", ")} bait</div>
+              <div class="migratory-heading">${creature.name} is ${migrationHeading(creature.id)}</div>
+              <div class="migratory-affinity">Loves ${creature.baitAffinity.join(", ")}</div>
             </div>
-          </button>
-        `;
-          })
+          </button>`
+          )
           .join("")}
       </div>
     </div>
   `;
 }
 
-function switchView(container: HTMLElement, newView: ViewName) {
-  const tabs = container.querySelectorAll<HTMLButtonElement>(".tab-btn");
-  tabs.forEach((btn) => {
-    const on = btn.getAttribute("data-view") === newView;
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-  });
-
-  container.querySelectorAll(".view-panel").forEach((panel) => {
-    panel.classList.remove("active");
-  });
-  const panel = container.querySelector(`#${newView}-view`);
-  if (panel) {
-    panel.classList.add("active");
-  }
-}
-
-async function selectBait(baitId: string, container: HTMLElement) {
+async function simulateOvernight(btn: HTMLButtonElement) {
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Advancing night…";
   try {
-    const res = await fetch("/api/bait", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baitId }),
-    });
-
+    const res = await fetch("/api/simulate-overnight", { method: "POST" });
     if (!res.ok) {
-      const body = (await res.json().catch(() => undefined)) as { reason?: string } | undefined;
-      console.error("[game] select bait failed:", res.status, body?.reason);
-      showToast(
-        body?.reason === "BAIT_LOCKED_UNTIL_NEXT_ROLL_WINDOW"
-          ? "Bait already changed this window. Try again later tonight."
-          : "Failed to set bait."
-      );
+      console.error("[game] simulate-overnight failed:", res.status);
+      showToast("Could not skip to morning.");
+      btn.disabled = false;
+      btn.textContent = prev;
       return;
     }
-
-    const data: BaitSelectResponse = await res.json();
-    stashSessionStreak(data.garden.streak);
-    container.querySelectorAll<HTMLButtonElement>(".bait-option").forEach((btn) => {
-      const on = btn.getAttribute("data-bait") === baitId;
-      btn.classList.toggle("selected", on);
-      btn.classList.toggle("bait-option--locked-in", on);
-    });
     playSuccess();
-    const s = data.garden.streak;
-    showToast(
-      s >= 3
-        ? `Bait set. Nights of bait: ${s}. The garden is listening.`
-        : `Bait set for tonight! Streak: ${s} day${s !== 1 ? "s" : ""}.`
-    );
+    showToast("Morning is near. Close and re-open to meet new visitors.");
+    btn.textContent = "Night advanced. Re-open post.";
   } catch (err) {
-    console.error("[game] select bait error:", err);
-    showToast("Failed to set bait.");
+    console.error("[game] simulate-overnight error:", err);
+    showToast("Could not skip to morning.");
+    btn.disabled = false;
+    btn.textContent = prev;
   }
 }
 
@@ -436,9 +345,7 @@ async function viewMigrationJourney(creatureId: string) {
       showToast("Failed to load journey.");
       return;
     }
-
-    const journey: MigratoryJourneyResponse = await res.json();
-    showMigrationDetail(journey);
+    showMigrationDetail(await res.json());
   } catch (err) {
     console.error("[game] view migration error:", err);
     showToast("Failed to load journey.");
@@ -453,165 +360,54 @@ function showCreatureDetail(
 ) {
   const creature = ROSTER.find((r) => r.id === creatureId);
   if (!creature) return;
-
   const collected = collectedIds.has(creatureId);
   const visits = visitCounts.get(creatureId) ?? 0;
-  const special = isSpecialRarity(creature.rarity) || creature.isOneOfOne;
-  const nights = streak > 0 ? streak : 1;
 
-  const flexBlock =
-    collected && special
-      ? `<div class="detail-polaroid">
-          <div class="polaroid-frame polaroid-frame--modal">
-            <div class="polaroid-photo">${creatureSvg(creature, "lg")}</div>
-            <div class="polaroid-meta">
-              <div class="reveal-name">${escapeGame(creature.name)}</div>
-              <div class="reveal-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
-              <div class="polaroid-caught">Caught in my garden · streak ${nights}</div>
-            </div>
-          </div>
-          <button type="button" class="flex-copy-btn" data-flex="${escapeGameAttr(buildRareFlexText(creature.name, nights))}">COPY FLEX</button>
-        </div>`
-      : "";
-
-  const modalHtml = `
-    <div class="modal-overlay">
-      <div class="modal-content ${special ? "modal-content--special" : ""}">
-        <div class="modal-art">${creatureSvg(creature, "lg", { silhouette: !collected })}</div>
-        <h2>${creature.name}</h2>
-        <div class="modal-info">
-          <p><strong>Rarity:</strong> <span class="rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</span></p>
-          <p><strong>Bait affinity:</strong> ${creature.baitAffinity.join(", ")}</p>
-          <p><strong>Kind:</strong> ${creature.archetype}</p>
-          <p><strong>Status:</strong> ${collected ? `Collected (${visits} visit${visits !== 1 ? "s" : ""})` : "Not yet seen"}</p>
-        </div>
-        ${flexBlock}
-        <button type="button" class="modal-close-btn">Close</button>
-      </div>
+  const overlay = document.createElement("div");
+  overlay.className = "detail-overlay";
+  overlay.innerHTML = `
+    <div class="detail-card">
+      <div class="detail-art">${creatureSvg(creature, "lg", { silhouette: !collected })}</div>
+      <h2>${creature.name}</h2>
+      <div class="detail-rarity rarity-${creature.rarity}">${rarityLabel(creature.rarity)}</div>
+      <p>Bait affinity: ${creature.baitAffinity.join(", ")}</p>
+      <p>Kind: ${creature.archetype}</p>
+      <p>${collected ? `Seen ${visits} time${visits === 1 ? "" : "s"}. Streak nights: ${streak || 1}.` : "Not yet seen. Place matching bait and wait overnight, then photograph them in Play."}</p>
+      <button type="button" class="detail-close">Close</button>
     </div>
   `;
-
-  mountModal(modalHtml);
+  document.body.appendChild(overlay);
+  overlay.querySelector(".detail-close")?.addEventListener("click", () => overlay.remove());
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) overlay.remove();
+  });
 }
 
 function showMigrationDetail(journey: MigratoryJourneyResponse) {
-  const heading = migrationHeading(journey.creature.id);
-  const stops = journey.journey;
-  const pathDots = stops
-    .map((_, i) => {
-      const x = stops.length <= 1 ? 160 : 24 + (i / Math.max(stops.length - 1, 1)) * 272;
-      return `<circle cx="${x}" cy="28" r="6" fill="#efe4c8" stroke="#2b2233" stroke-width="1.3"/>
-        <text x="${x}" y="32" text-anchor="middle" font-size="8" font-family="Georgia, serif" fill="#2b2233">${i + 1}</text>`;
-    })
+  const overlay = document.createElement("div");
+  overlay.className = "detail-overlay";
+  const steps = journey.journey
+    .map((j) => `<li>${j.description} · ${new Date(j.ts).toLocaleDateString()}</li>`)
     .join("");
-  const pathLine =
-    stops.length > 1
-      ? `<path d="M24 28 ${stops
-          .map((_, i) => {
-            const x = 24 + (i / Math.max(stops.length - 1, 1)) * 272;
-            return `L${x} 28`;
-          })
-          .join(" ")}" fill="none" stroke="#c9a227" stroke-width="2" stroke-dasharray="5 4"/>`
-      : `<path d="M24 28 Q160 8 296 28" fill="none" stroke="#c9a227" stroke-width="2" stroke-dasharray="5 4"/>`;
-
-  const journeyHtml = stops
-    .map(
-      (entry, i) => `
-    <div class="journey-entry">
-      <div class="journey-index">${i + 1}</div>
-      <div class="journey-desc">${entry.description}</div>
-      <div class="journey-time">${new Date(entry.ts).toLocaleString()}</div>
-    </div>
-  `
-    )
-    .join("");
-
-  const statusLine = journey.current.isHeld
-    ? `Currently with a gardener, arrived ${new Date(journey.current.arrivedAt).toLocaleString()}`
-    : "Currently between gardens, waiting to move again";
-
-  const gossip = buildMigrationGossipText(journey.creature.name, journey.creature.id);
-
-  const modalHtml = `
-    <div class="modal-overlay">
-      <div class="modal-content modal-content--special">
-        <div class="modal-art">${creatureSvg(journey.creature, "lg")}</div>
-        <h2>${journey.creature.name}</h2>
-        <p class="journey-status">${statusLine}</p>
-        <p class="journey-heading">${journey.creature.name} is ${heading}</p>
-        <div class="gossip-banner gossip-banner--modal" role="status">
-          <p class="gossip-line">${escapeGame(gossip)}</p>
-          <button type="button" class="gossip-copy-btn" data-creature="${escapeGameAttr(journey.creature.id)}" data-name="${escapeGameAttr(journey.creature.name)}">Copy theory seed</button>
-        </div>
-        <div class="journey-path-map" aria-hidden="true">
-          <svg viewBox="0 0 320 48" xmlns="http://www.w3.org/2000/svg" class="journey-path-svg">
-            ${pathLine}
-            ${pathDots || `<circle cx="160" cy="28" r="7" fill="#f5d76e" stroke="#2b2233" stroke-width="1.4"/>`}
-          </svg>
-        </div>
-        <div class="journey-log">
-          ${journeyHtml || `<p class="journey-empty">No recorded stops yet. Watch the hollows.</p>`}
-        </div>
-        <p class="journey-comment-invite">Spot them? Leave a comment on the post.</p>
-        <button type="button" class="modal-close-btn">Close</button>
-      </div>
+  overlay.innerHTML = `
+    <div class="detail-card">
+      <div class="detail-art">${creatureSvg(journey.creature, "lg")}</div>
+      <h2>${journey.creature.name}</h2>
+      <p>${journey.current.isHeld ? "Currently held in a garden." : "Wandering free."}</p>
+      <ul class="journey-list">${steps || "<li>No stops logged yet.</li>"}</ul>
+      <button type="button" class="detail-close">Close</button>
     </div>
   `;
-
-  mountModal(modalHtml);
-}
-
-function mountModal(html: string) {
-  document.body.insertAdjacentHTML("beforeend", html);
-  const overlay = document.body.lastElementChild;
-  if (!overlay) return;
-
-  overlay.addEventListener("click", closeModal);
-  const content = overlay.querySelector(".modal-content");
-  content?.addEventListener("click", (e) => e.stopPropagation());
-  const closeBtn = overlay.querySelector(".modal-close-btn");
-  closeBtn?.addEventListener("click", closeModal);
-
-  overlay.querySelectorAll<HTMLButtonElement>(".gossip-copy-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      unlockAudio();
-      const id = btn.getAttribute("data-creature") ?? "";
-      const name = btn.getAttribute("data-name") ?? "visitor";
-      void copyFlexText(buildMigrationGossipText(name, id)).then((ok) => {
-        showToast(ok ? "Theory seed copied for the comments." : "Could not copy.");
-        if (ok) btn.textContent = "Copied!";
-      });
-    });
-  });
-
-  overlay.querySelectorAll<HTMLButtonElement>(".flex-copy-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      unlockAudio();
-      const text = btn.getAttribute("data-flex") ?? "";
-      void copyFlexText(text).then((ok) => {
-        showToast(ok ? "Flex copied. Paste into a comment." : "Could not copy.");
-        if (ok) btn.textContent = "COPIED!";
-      });
-    });
+  document.body.appendChild(overlay);
+  overlay.querySelector(".detail-close")?.addEventListener("click", () => overlay.remove());
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) overlay.remove();
   });
 }
 
-function closeModal() {
-  document.querySelector(".modal-overlay")?.remove();
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-function escapeGame(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function escapeGameAttr(s: string): string {
-  return escapeGame(s).replace(/'/g, "&#39;");
-}
-
-document.addEventListener("DOMContentLoaded", init);
+void BAIT_OPTIONS;
+void init();
