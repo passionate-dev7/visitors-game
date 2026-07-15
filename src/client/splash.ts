@@ -5,11 +5,9 @@
  */
 
 import { requestExpandedMode } from "@devvit/web/client";
-import type { InitResponse, VisitEvent } from "../shared/types";
+import type { InitResponse } from "../shared/types";
 import { TOTAL_CREATURES } from "../shared/constants";
 import {
-  creatureById,
-  creatureSvg,
   playVisitReveal,
   stashJustUnlocked,
   stashPendingReveal,
@@ -71,17 +69,20 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
       ? `${FLAME_ICON_SVG} <span>${garden.streak} day${garden.streak !== 1 ? "s" : ""}</span>`
       : "<span>No streak yet</span>";
 
-  const gardenSvg = buildGardenThumbnail(newVisits);
+  const gardenThumb = buildGardenThumbnail();
 
   container.innerHTML = `
     <div class="splash-card">
       <div class="card-header">
-        <h1>Your Garden</h1>
+        <div class="card-header-brand">
+          <img class="splash-logo" src="assets/logo.png" width="40" height="40" alt="" />
+          <h1>Your Garden</h1>
+        </div>
         <div class="streak-info">${streakFlame}</div>
       </div>
 
       <div class="garden-section">
-        ${gardenSvg}
+        ${gardenThumb}
         ${badgeHtml}
       </div>
 
@@ -110,47 +111,16 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
   }
 }
 
-/** Illustrated garden with up to 3 recent visitor silhouettes (spec §8). */
-function buildGardenThumbnail(newVisits: VisitEvent[]): string {
-  const visitors = newVisits
-    .slice(0, 3)
-    .map((v) => creatureById(v.creatureId))
-    .filter((c): c is NonNullable<typeof c> => Boolean(c));
-
-  const creatureLayers = visitors
-    .map((creature, i) => {
-      const x = 28 + i * 56;
-      // Inline a compact art group positioned in the garden.
-      const p = creature;
-      return `
-        <g transform="translate(${x}, 52) scale(0.72)">
-          ${creatureSvg(p, "md").replace(/<\/?svg[^>]*>/g, "")}
-        </g>
-      `;
-    })
-    .join("");
-
-  return `
-    <svg class="garden-thumbnail" viewBox="0 0 200 150" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Garden preview">
-      <defs>
-        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#cfe6d4"/>
-          <stop offset="100%" stop-color="#e8f0d8"/>
-        </linearGradient>
-      </defs>
-      <rect x="0" y="0" width="200" height="150" fill="url(#sky)"/>
-      <ellipse cx="160" cy="28" rx="22" ry="10" fill="#f5f0e0" opacity="0.7"/>
-      <path d="M0 118 Q50 100 100 118 T200 118 L200 150 L0 150 Z" fill="#5a7a3a"/>
-      <path d="M0 128 Q60 112 120 128 T200 130 L200 150 L0 150 Z" fill="#3d5c28"/>
-      <path d="M12 118 L16 98 L20 118" fill="#2d5016" stroke="#2b2233" stroke-width="0.8"/>
-      <path d="M40 120 L45 96 L50 120" fill="#3d6b45" stroke="#2b2233" stroke-width="0.8"/>
-      <path d="M158 116 L163 92 L168 116" fill="#2d5016" stroke="#2b2233" stroke-width="0.8"/>
-      <path d="M178 118 L184 100 L190 118" fill="#4a7c25" stroke="#2b2233" stroke-width="0.8"/>
-      <ellipse cx="100" cy="132" rx="36" ry="8" fill="#6b4f2a" opacity="0.45"/>
-      ${creatureLayers}
-      <rect x="0.5" y="0.5" width="199" height="149" fill="none" stroke="#2b2233" stroke-width="1" opacity="0.25" rx="6"/>
-    </svg>
-  `;
+/** Storybook creature sheet as garden preview (object-fit crop). */
+function buildGardenThumbnail(): string {
+  return `<img
+    class="garden-thumbnail"
+    src="assets/art/creatures-sheet.png"
+    alt="Garden visitors"
+    width="360"
+    height="148"
+    decoding="async"
+  />`;
 }
 
 function openGame(e: MouseEvent) {

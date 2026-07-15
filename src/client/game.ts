@@ -88,8 +88,20 @@ function renderGameUI(container: HTMLElement, collData: CollectionResponse, just
   container.innerHTML = `
     <div class="game-ui">
       <div class="game-header">
-        <h1>Your Garden</h1>
-        <div class="completion">${collData.completionPercent}% of the field guide filled</div>
+        <img
+          class="game-header-art"
+          src="assets/art/creatures-sheet.png"
+          alt=""
+          width="720"
+          height="92"
+          decoding="async"
+        />
+        <div class="game-header-veil" aria-hidden="true"></div>
+        <div class="game-header-content">
+          <img class="game-logo" src="assets/logo.png" width="44" height="44" alt="" />
+          <h1>Your Garden</h1>
+          <div class="completion">${collData.completionPercent}% of the field guide filled</div>
+        </div>
       </div>
 
       <div class="game-tabs" role="tablist">

@@ -1,7 +1,17 @@
 /**
  * Creature SVG art + visit reveal helpers (spec §9).
- * Pure DOM SVG from archetype + variant. No external images, no emoji.
+ * Grid/detail cells use pure DOM SVG silhouettes (readable at small size).
+ * Rich sheet art lives at assets/art/creatures-sheet.png for headers/splash.
+ * No Phaser, no emoji.
  */
+
+/** Public art paths (served from apps/visitors/public). */
+export const ART = {
+  bg: "assets/bg.jpg",
+  logo: "assets/logo.png",
+  creaturesSheet: "assets/art/creatures-sheet.png",
+  bgRich: "assets/art/bg-rich.png",
+} as const;
 
 import type { Creature, RarityTier, VisitEvent, BaitType } from "../shared/types";
 import { ROSTER } from "../shared/constants";
