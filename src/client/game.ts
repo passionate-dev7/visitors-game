@@ -39,6 +39,8 @@ import { mountGardenPlay } from "./gardenPlay";
 type ViewName = "play" | "collection" | "migration";
 
 let unmountPlay: (() => void) | null = null;
+/** Kept so Play tab can remount Phaser after leaving Field guide / Migration. */
+let lastPlayOpts: Parameters<typeof mountGardenPlay>[1] | null = null;
 
 async function init() {
   const container = document.getElementById("game-container");
@@ -169,12 +171,16 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
   `;
 
   const playHost = container.querySelector<HTMLElement>("#play-view")!;
-  unmountPlay = mountGardenPlay(playHost, {
+  lastPlayOpts = {
     collection: collData.collection,
     pending: meta.pending,
     streak,
     currentBaitId: meta.currentBaitId,
-  });
+    onBaitChanged: (baitId) => {
+      if (lastPlayOpts) lastPlayOpts.currentBaitId = baitId;
+    },
+  };
+  unmountPlay = mountGardenPlay(playHost, lastPlayOpts);
 
   container.querySelectorAll<HTMLButtonElement>(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -250,6 +256,17 @@ function switchView(container: HTMLElement, newView: ViewName) {
   });
   container.querySelectorAll(".view-panel").forEach((panel) => panel.classList.remove("active"));
   container.querySelector(`#${newView}-view`)?.classList.add("active");
+
+  // Tear down Phaser when leaving Play (saves WebGL + RAF); remount on return.
+  const playHost = container.querySelector<HTMLElement>("#play-view");
+  if (newView === "play") {
+    if (!unmountPlay && playHost && lastPlayOpts) {
+      unmountPlay = mountGardenPlay(playHost, lastPlayOpts);
+    }
+  } else if (unmountPlay) {
+    unmountPlay();
+    unmountPlay = null;
+  }
 }
 
 function renderCollectionView(collData: CollectionResponse, justUnlocked: Set<string>): string {

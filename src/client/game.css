@@ -1608,6 +1608,31 @@ body {
   background: #1a2430;
 }
 
+/* Phaser 4 play surface — full width of play panel, max 420 */
+.garden-phaser {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  aspect-ratio: 360 / 420;
+  margin: 0 auto;
+  border-radius: 12px;
+  border: 1.5px solid rgba(245, 239, 224, 0.2);
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+  background: #1a2430;
+}
+
+.garden-phaser canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 420px;
+  border-radius: 12px;
+  touch-action: none;
+}
+
 .garden-hint {
   margin-top: 6px;
   font-size: 0.72rem;
