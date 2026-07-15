@@ -75,9 +75,19 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
         }</span>`
       : "<span>No streak yet</span>";
 
+  // Critics: viral CTA gated behind streak≥3 = zero shares. Allow any streak + rare flex.
   const streakShare =
-    streakHot
+    streak > 0
       ? `<button type="button" class="streak-share-btn" data-streak="${streak}">Share streak</button>`
+      : newVisits.length > 0
+        ? `<button type="button" class="streak-share-btn" data-streak="0">Share visitors</button>`
+        : "";
+
+  // Zero-visit theater: always answer "what changed / when next" (critic retention)
+  const nextRollHint = tooSoon
+    ? `<p class="next-roll-hint" role="status">Bait is set. Visitors arrive while you are away (about 4h+).</p>`
+    : newVisits.length === 0
+      ? `<p class="next-roll-hint" role="status">Quiet night. Next rolls while you are gone. Come back later.</p>`
       : "";
 
   const gardenBody = tooSoon
@@ -115,6 +125,7 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
       <div class="garden-section${tooSoon ? " garden-section--empty" : ""}">
         ${gardenBody}
       </div>
+      ${nextRollHint}
 
       ${gossipBanner}
       ${streakShare}

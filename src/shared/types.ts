@@ -132,17 +132,17 @@ export interface CollectionResponse {
 
 export interface MigratoryJourneyResponse {
   creature: Creature;
-  /**
-   * Current holder status, anonymized (no real usernames are ever sent to clients,
-   * consistent with the anonymized journey entries below).
-   */
+  /** Current holder (username when known — social envy is the point). */
   current: {
     isHeld: boolean;
     arrivedAt: number;
+    /** Live holder username when someone has it. */
+    holderUsername?: string;
   };
   journey: Array<{
-    /** Anonymized: "a gardener in [subreddit]" if needed */
     description: string;
     ts: number;
+    /** Real holder when known (u/name drama on the feed). */
+    userId?: string;
   }>;
 }

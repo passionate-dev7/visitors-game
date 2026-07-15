@@ -165,7 +165,7 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
       </div>
 
       <div class="play-footer">
-        <button type="button" class="overnight-btn" data-action="simulate-overnight">Skip to morning</button>
+        <button type="button" class="overnight-btn" data-action="simulate-overnight" hidden>Skip to morning</button>
       </div>
     </div>
   `;
@@ -231,6 +231,14 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
 
   const overnightBtn = container.querySelector<HTMLButtonElement>(".overnight-btn");
   if (overnightBtn) {
+    // Production: hidden. Dev/demo only via ?demo=1 (critics flagged unshippable cheat).
+    try {
+      if (new URLSearchParams(window.location.search).get("demo") === "1") {
+        overnightBtn.hidden = false;
+      }
+    } catch {
+      /* ignore */
+    }
     overnightBtn.addEventListener("click", () => {
       unlockAudio();
       playSelect();

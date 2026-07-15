@@ -353,20 +353,20 @@ api.get("/migratory/:creatureId", async (c) => {
     return reject(c, "MIGRATORY_NOT_FOUND", 404);
   }
 
-  // Format journey: anonymized per spec.
+  // Real garden holders (critics: anonymity killed Reddit-y envy / friend drama).
   const journey = migratory.journeyLog.map((entry) => ({
-    description: `a gardener in the wild`,
+    description: entry.userId ? `u/${entry.userId}'s garden` : "a garden in the wild",
     ts: entry.ts,
+    userId: entry.userId,
   }));
 
-  // Never send the real current holder's username to the client — the journey
-  // log entries above are already anonymized ("a gardener in the wild"); leaking
-  // the raw currentGardenUserId here would defeat that anonymization entirely.
+  const holder = migratory.currentGardenUserId || undefined;
   const result: MigratoryJourneyResponse = {
     creature,
     current: {
-      isHeld: migratory.currentGardenUserId !== "",
+      isHeld: !!holder,
       arrivedAt: migratory.arrivedAt,
+      ...(holder ? { holderUsername: holder } : {}),
     },
     journey,
   };
