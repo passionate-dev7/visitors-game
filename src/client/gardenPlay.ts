@@ -89,11 +89,14 @@ export function mountGardenPlay(host: HTMLElement, opts: GardenPlayOpts): () => 
     </div>
     <div class="garden-stage-wrap">
       <div id="garden-phaser" class="garden-phaser" aria-label="Your garden playground"></div>
-      <div class="garden-hint" data-tip>1. Drop bait</div>
+      <div class="garden-hint-row" data-hint-row>
+        <div class="garden-hint" data-tip>1. Drop bait</div>
+        <button type="button" class="garden-tip-skip" data-tip-skip>Got it</button>
+      </div>
     </div>
     <div class="garden-status">
       <span class="gstat photos">📷 <b data-photos>5</b></span>
-      <span class="gstat score">★ <b data-score>0</b></span>
+      <span class="gstat score" data-score-wrap>★ <b data-score>0</b></span>
       <span class="gstat combo" data-combo-wrap hidden>COMBO <b data-combo>x1</b></span>
       <span class="gstat piles">Piles <b data-piles>1</b>/3</span>
       <span class="gstat critters">Out <b data-critters>0</b></span>
@@ -104,13 +107,18 @@ export function mountGardenPlay(host: HTMLElement, opts: GardenPlayOpts): () => 
   const phaserParent = hud.querySelector<HTMLElement>("#garden-phaser")!;
   const photosEl = hud.querySelector<HTMLElement>("[data-photos]")!;
   const scoreEl = hud.querySelector<HTMLElement>("[data-score]")!;
+  const scoreWrap = hud.querySelector<HTMLElement>("[data-score-wrap]")!;
   const pilesEl = hud.querySelector<HTMLElement>("[data-piles]")!;
   const crittersEl = hud.querySelector<HTMLElement>("[data-critters]")!;
   const hintEl = hud.querySelector<HTMLElement>("[data-tip]")!;
+  const tipSkipBtn = hud.querySelector<HTMLButtonElement>("[data-tip-skip]")!;
+  const hintRow = hud.querySelector<HTMLElement>("[data-hint-row]")!;
   const comboWrap = hud.querySelector<HTMLElement>("[data-combo-wrap]")!;
   const comboEl = hud.querySelector<HTMLElement>("[data-combo]")!;
   const challengeProgEl = hud.querySelector<HTMLElement>("[data-challenge-prog]")!;
   const challengeBanner = hud.querySelector<HTMLElement>("[data-challenge]")!;
+
+  let scorePulseTimer = 0;
 
   const gardenHud: GardenHud = {
     root: hud,
@@ -134,6 +142,20 @@ export function mountGardenPlay(host: HTMLElement, opts: GardenPlayOpts): () => 
         b.classList.toggle("selected", b.getAttribute("data-bait") === bait);
       });
     },
+    setTipSkipVisible(visible: boolean) {
+      tipSkipBtn.hidden = !visible;
+      hintRow.classList.toggle("garden-hint-row--done", !visible);
+    },
+    pulseScore() {
+      scoreWrap.classList.remove("garden-score--pulse");
+      // Force reflow so re-adding restarts the animation.
+      void scoreWrap.offsetWidth;
+      scoreWrap.classList.add("garden-score--pulse");
+      window.clearTimeout(scorePulseTimer);
+      scorePulseTimer = window.setTimeout(() => {
+        scoreWrap.classList.remove("garden-score--pulse");
+      }, 480);
+    },
   };
 
   const config: Phaser.Types.Core.GameConfig = {
@@ -148,6 +170,7 @@ export function mountGardenPlay(host: HTMLElement, opts: GardenPlayOpts): () => 
       parent: phaserParent,
       width: GARDEN_W,
       height: GARDEN_H,
+      expandParent: false,
     },
     fps: { target: 60, min: 30 },
     scene: [Boot, Garden],
@@ -162,6 +185,29 @@ export function mountGardenPlay(host: HTMLElement, opts: GardenPlayOpts): () => 
   };
 
   const game = new Game(config);
+
+  const refreshScale = (): void => {
+    try {
+      if (!game || !game.isRunning) return;
+      game.scale.refresh();
+    } catch (err) {
+      console.error("[garden] scale refresh failed", err);
+    }
+  };
+
+  // Keep FIT scale locked to the stage box when the play panel resizes
+  // (tab switches, mobile keyboard, Reddit webview chrome).
+  let resizeObserver: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(() => {
+      refreshScale();
+    });
+    resizeObserver.observe(phaserParent);
+  }
+  const onWinResize = (): void => refreshScale();
+  window.addEventListener("resize", onWinResize);
+  // One frame later: parent may still be settling flex layout.
+  requestAnimationFrame(() => refreshScale());
 
   hud.querySelectorAll<HTMLButtonElement>(".gtool").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -182,7 +228,21 @@ export function mountGardenPlay(host: HTMLElement, opts: GardenPlayOpts): () => 
     });
   });
 
+  tipSkipBtn.addEventListener("click", () => {
+    unlockAudio();
+    playSelect();
+    game.events.emit("garden-tips-skip");
+  });
+
   return () => {
+    window.clearTimeout(scorePulseTimer);
+    window.removeEventListener("resize", onWinResize);
+    try {
+      resizeObserver?.disconnect();
+    } catch (err) {
+      console.error("[garden] resize observer disconnect failed", err);
+    }
+    resizeObserver = null;
     try {
       game.destroy(true);
     } catch (err) {

@@ -1622,31 +1622,77 @@ body {
   touch-action: none;
   cursor: crosshair;
   background: #1a2430;
+  /* Contain FIT canvas; avoid parent stretch fighting Scale.FIT */
+  flex: 0 0 auto;
+  min-height: 0;
 }
 
 .garden-phaser canvas {
   display: block;
   width: 100% !important;
   height: 100% !important;
-  max-width: 420px;
+  max-width: 100%;
   border-radius: 12px;
   touch-action: none;
 }
 
-.garden-hint {
+.garden-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   margin-top: 6px;
+  padding: 0 4px;
+  min-height: 28px;
+}
+
+.garden-hint-row--done .garden-tip-skip {
+  display: none;
+}
+
+.garden-hint {
   font-size: 0.72rem;
   color: rgba(245, 239, 224, 0.65);
   font-style: italic;
   text-align: center;
   line-height: 1.3;
-  padding: 0 4px;
   transition: color 0.2s ease, opacity 0.2s ease;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .garden-hint--flash {
   color: #f5d76e;
   opacity: 1;
+}
+
+.garden-tip-skip {
+  flex: 0 0 auto;
+  min-height: 28px;
+  min-width: 52px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 215, 110, 0.45);
+  background: rgba(201, 162, 39, 0.2);
+  color: #f5d76e;
+  font-family: Georgia, serif;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.garden-tip-skip:hover {
+  background: rgba(201, 162, 39, 0.35);
+  border-color: #c9a227;
+}
+
+.garden-tip-skip:active {
+  transform: scale(0.96);
+}
+
+.garden-tip-skip[hidden] {
+  display: none;
 }
 
 .garden-status {
@@ -1661,6 +1707,34 @@ body {
 
 .garden-status b {
   color: #f5d76e;
+}
+
+.garden-status .gstat.score {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  transform-origin: center;
+}
+
+.garden-status .gstat.score.garden-score--pulse {
+  animation: score-pulse 0.45s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.garden-status .gstat.score.garden-score--pulse b {
+  color: #fff6c8;
+  text-shadow: 0 0 10px rgba(255, 215, 106, 0.65);
+}
+
+@keyframes score-pulse {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.28);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .garden-status .gstat.combo {

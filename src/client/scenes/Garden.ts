@@ -49,6 +49,10 @@ export type GardenHud = {
   challengeBanner: HTMLElement;
   setToolActive: (tool: GardenTool) => void;
   setBaitSelected: (bait: BaitType) => void;
+  /** Hide/show the "Got it" tip skip control. */
+  setTipSkipVisible: (visible: boolean) => void;
+  /** Pulse score HUD when album points increase. */
+  pulseScore: () => void;
 };
 
 type Critter = {
@@ -61,6 +65,8 @@ type Critter = {
   targetX: number;
   targetY: number;
   scale: number;
+  /** 0→1 enter animation (scale-from-zero bounce). */
+  enterT: number;
   spook: number;
   photoReady: number;
   justUnlocked: boolean;
@@ -133,8 +139,34 @@ const TUTORIAL_TIPS = [
   "2. Pet to calm",
   "3. Snap when glowing",
 ] as const;
+const TIPS_SKIP_KEY = "visitors_tips_skipped";
 const CHALLENGE_GOAL = 2;
 const CHALLENGE_STORAGE_KEY = "visitors_daily_challenge";
+
+function tipsSkippedThisSession(): boolean {
+  try {
+    return sessionStorage.getItem(TIPS_SKIP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markTipsSkipped(): void {
+  try {
+    sessionStorage.setItem(TIPS_SKIP_KEY, "1");
+  } catch (err) {
+    console.error("[garden] tips skip save failed", err);
+  }
+}
+
+/** easeOutBack: 0→1 with bounce overshoot for critter enter scale. */
+function enterScale(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
 
 function challengeDayKey(): string {
   const d = new Date();
@@ -219,6 +251,7 @@ export class Garden extends Phaser.Scene {
 
   private onToolEvent = (tool: GardenTool): void => this.setTool(tool);
   private onBaitEvent = (bait: BaitType): void => this.selectBait(bait);
+  private onTipsSkipEvent = (): void => this.skipTips();
 
   constructor() {
     super("Garden");
@@ -235,6 +268,7 @@ export class Garden extends Phaser.Scene {
     unlockAudio();
     this.selectedBait = this.opts.currentBaitId || "seed";
     this.rarePhotos = loadChallengeProgress();
+    this.tipsDone = tipsSkippedThisSession();
     this.floats = Array.from({ length: FLOAT_POOL }, () => ({
       active: false,
       x: 0,
@@ -296,10 +330,11 @@ export class Garden extends Phaser.Scene {
       this.floatTexts.push(t);
     }
 
+    // Free starter seed bag at center so the garden always has bait bait.
     this.piles = [
       {
-        id: "p0",
-        baitId: this.selectedBait,
+        id: "p-start-seed",
+        baitId: "seed",
         x: GARDEN_W * 0.5,
         y: GARDEN_H * 0.62,
         strength: 1,
@@ -311,7 +346,17 @@ export class Garden extends Phaser.Scene {
     this.syncHud();
     this.setTool("place");
     this.hud.setBaitSelected(this.selectedBait);
-    this.hud.hintEl.textContent = TUTORIAL_TIPS[0];
+    if (this.tipsDone) {
+      this.hud.setTipSkipVisible(false);
+      this.setTool(this.tool);
+    } else {
+      this.hud.hintEl.textContent = TUTORIAL_TIPS[0];
+      this.hud.setTipSkipVisible(true);
+    }
+    this.time.delayedCall(280, () => {
+      this.spawnFloat(GARDEN_W * 0.5, GARDEN_H * 0.55, "Free seed bag", "#efe4c8", 0.95);
+      this.burstParticles(GARDEN_W * 0.5, GARDEN_H * 0.62, 0xefe4c8, 8);
+    });
 
     this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
       if (this.tool === "camera") {
@@ -326,10 +371,12 @@ export class Garden extends Phaser.Scene {
 
     this.game.events.on("garden-tool", this.onToolEvent);
     this.game.events.on("garden-bait", this.onBaitEvent);
+    this.game.events.on("garden-tips-skip", this.onTipsSkipEvent);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.game.events.off("garden-tool", this.onToolEvent);
       this.game.events.off("garden-bait", this.onBaitEvent);
+      this.game.events.off("garden-tips-skip", this.onTipsSkipEvent);
     });
   }
 
@@ -349,8 +396,7 @@ export class Garden extends Phaser.Scene {
         this.tipTimer = 0;
         this.tipIndex += 1;
         if (this.tipIndex >= TUTORIAL_TIPS.length) {
-          this.tipsDone = true;
-          this.setTool(this.tool);
+          this.finishTips();
         } else {
           this.hud.hintEl.textContent = TUTORIAL_TIPS[this.tipIndex]!;
           this.hud.hintEl.classList.add("garden-hint--flash");
@@ -408,6 +454,22 @@ export class Garden extends Phaser.Scene {
             ? "Aim the frame. Snap when the ring glows. Catch fireflies for film."
             : "Tap a nearby critter to pet. Happy ones pose for better shots.";
     }
+  }
+
+  /** Dismiss remaining tutorial tips for this browser session. */
+  skipTips(): void {
+    if (this.tipsDone) return;
+    markTipsSkipped();
+    this.finishTips();
+    playSelect();
+    this.spawnFloat(GARDEN_W * 0.5, GARDEN_H * 0.28, "Tips skipped", "#efe4c8", 0.9);
+  }
+
+  private finishTips(): void {
+    this.tipsDone = true;
+    this.tipIndex = TUTORIAL_TIPS.length;
+    this.hud.setTipSkipVisible(false);
+    this.setTool(this.tool);
   }
 
   selectBait(id: BaitType): void {
@@ -562,8 +624,7 @@ export class Garden extends Phaser.Scene {
       return;
     }
     const c = this.nearestCritter(x, y, 42);
-    this.flash = 0.55;
-    this.cameras.main.shake(90, 0.005);
+    this.photoCameraJuice(Boolean(c));
     this.burstParticles(x, y, 0xffffff, 12);
 
     if (!c) {
@@ -609,6 +670,7 @@ export class Garden extends Phaser.Scene {
     this.photosLeft -= 1;
     this.hud.photosEl.textContent = String(this.photosLeft);
     this.hud.scoreEl.textContent = String(this.score);
+    this.hud.pulseScore();
     c.spook = 0.8;
     c.vx = (Math.random() - 0.5) * 80;
     c.vy = -40 - Math.random() * 30;
@@ -759,6 +821,9 @@ export class Garden extends Phaser.Scene {
 
   private updateCritters(dt: number): void {
     for (const c of this.critters) {
+      if (c.enterT < 1) {
+        c.enterT = Math.min(1, c.enterT + dt * 2.8);
+      }
       c.spook = Math.max(0, c.spook - dt * 0.55);
       c.photoReady = Math.max(0, c.photoReady - dt * 0.15);
       c.hungerBoost = Math.max(0, c.hungerBoost - dt);
@@ -963,46 +1028,48 @@ export class Garden extends Phaser.Scene {
     const bob = this.motionOffsetY(c);
     const col = rarityColor(c.creatureId);
     const arch = def?.archetype ?? "mammal";
+    const s = c.scale * enterScale(c.enterT);
+    if (s < 0.02) return;
 
     // shadow
     const shadowScale = 1 - Math.min(0.35, Math.abs(bob) * 0.03);
     g.fillStyle(0x000000, 0.22);
-    g.fillEllipse(c.x, c.y + 14, 24 * c.scale * shadowScale, 8 * c.scale * shadowScale);
+    g.fillEllipse(c.x, c.y + 14, 24 * s * shadowScale, 8 * s * shadowScale);
 
     // body
     if (arch === "moth" || arch === "bird" || arch === "insect") {
       const wing = 1 + Math.sin(c.hopPhase * 2) * 0.18;
       g.fillStyle(col, 1);
-      g.fillEllipse(c.x, c.y + bob, 22 * c.scale * wing, 18 * c.scale);
+      g.fillEllipse(c.x, c.y + bob, 22 * s * wing, 18 * s);
       g.lineStyle(1.6, 0x2b2233, 1);
-      g.strokeEllipse(c.x, c.y + bob, 22 * c.scale * wing, 18 * c.scale);
+      g.strokeEllipse(c.x, c.y + bob, 22 * s * wing, 18 * s);
     } else {
       g.fillStyle(col, 1);
-      g.fillEllipse(c.x, c.y + bob, 22 * c.scale, 18 * c.scale);
+      g.fillEllipse(c.x, c.y + bob, 22 * s, 18 * s);
       g.lineStyle(1.6, 0x2b2233, 1);
-      g.strokeEllipse(c.x, c.y + bob, 22 * c.scale, 18 * c.scale);
+      g.strokeEllipse(c.x, c.y + bob, 22 * s, 18 * s);
     }
 
     // head
     g.fillStyle(col, 1);
-    g.fillCircle(c.x + 8 * c.scale, c.y - 4 * c.scale + bob, 6 * c.scale);
+    g.fillCircle(c.x + 8 * s, c.y - 4 * s + bob, 6 * s);
     g.lineStyle(1.6, 0x2b2233, 1);
-    g.strokeCircle(c.x + 8 * c.scale, c.y - 4 * c.scale + bob, 6 * c.scale);
+    g.strokeCircle(c.x + 8 * s, c.y - 4 * s + bob, 6 * s);
     g.fillStyle(0x1a1010, 1);
-    g.fillCircle(c.x + 10 * c.scale, c.y - 5 * c.scale + bob, 1.4 * c.scale);
+    g.fillCircle(c.x + 10 * s, c.y - 5 * s + bob, 1.4 * s);
 
-    if (c.photoReady > 0.35) {
+    if (c.photoReady > 0.35 && c.enterT > 0.7) {
       g.lineStyle(2, 0xf5d76e, 0.4 + c.photoReady * 0.5);
-      g.strokeCircle(c.x, c.y + bob, 18 + c.photoReady * 4);
+      g.strokeCircle(c.x, c.y + bob, 18 * s + c.photoReady * 4);
     }
-    if (c.hungerBoost > 0) {
+    if (c.hungerBoost > 0 && c.enterT > 0.7) {
       g.lineStyle(1.2, 0xe8a064, 0.25 + 0.2 * Math.sin(this.timeSec * 8));
-      g.strokeCircle(c.x, c.y + bob, 22);
+      g.strokeCircle(c.x, c.y + bob, 22 * s);
     }
-    if (c.justUnlocked) {
+    if (c.justUnlocked && c.enterT > 0.85) {
       // NEW badge as tiny bar
       g.fillStyle(0xe0703a, 1);
-      g.fillRoundedRect(c.x - 12, c.y - 24 + bob, 24, 10, 3);
+      g.fillRoundedRect(c.x - 12 * s, c.y - 24 * s + bob, 24 * s, 10 * s, 3);
     }
   }
 
@@ -1123,6 +1190,26 @@ export class Garden extends Phaser.Scene {
   }
 
   // ─── Juice ──────────────────────────────────────────────────────────
+
+  /** Mild zoom punch + white flash on shutter. Stronger hit when a critter is framed. */
+  private photoCameraJuice(hit: boolean): void {
+    this.flash = hit ? 0.82 : 0.55;
+    this.cameras.main.shake(hit ? 110 : 80, hit ? 0.007 : 0.004);
+    const cam = this.cameras.main;
+    const peak = hit ? 1.1 : 1.05;
+    this.tweens.killTweensOf(cam);
+    cam.setZoom(1);
+    this.tweens.add({
+      targets: cam,
+      zoom: peak,
+      duration: 70,
+      yoyo: true,
+      ease: "Cubic.easeOut",
+      onComplete: () => {
+        cam.setZoom(1);
+      },
+    });
+  }
 
   private burstParticles(x: number, y: number, tint: number, qty: number): void {
     const burst = this.add.particles(x, y, "garden-spark", {
@@ -1276,6 +1363,8 @@ function seedCritters(opts: GardenPlayOpts): Critter[] {
       targetX: 40 + Math.random() * (GARDEN_W - 80),
       targetY: GARDEN_H * 0.45 + Math.random() * (GARDEN_H * 0.4),
       scale: def?.rarity === "migratory" ? 1.25 : def?.rarity === "rare" ? 1.1 : 1,
+      // Stagger enter bounce so they don't all pop at once.
+      enterT: -0.08 * i,
       spook: 0,
       photoReady: 0,
       justUnlocked: pendingSet.has(creatureId),
