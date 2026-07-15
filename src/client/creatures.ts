@@ -2,7 +2,7 @@
  * Creature SVG art + visit reveal helpers (spec §9).
  * Grid/detail cells use pure DOM SVG silhouettes (readable at small size).
  * Rich sheet art lives at assets/art/creatures-sheet.png for headers/splash.
- * No Phaser, no emoji.
+ * Phaser garden play lives in gardenPlay.ts / scenes/Garden.ts.
  */
 
 /** Public art paths (served from apps/visitors/public). */
@@ -300,12 +300,37 @@ export function buildRareFlexText(creatureName: string, streak: number): string 
 /** Comment seed for migratory gossip. */
 export function buildMigrationGossipText(creatureName: string, creatureId: string): string {
   const dir = migrationCompass(creatureId);
-  return `The ${creatureName} was seen heading ${dir} — leave a theory in the comments.`;
+  return `The ${creatureName} was seen heading ${dir}. Leave a theory in the comments.`;
 }
 
 /** Streak flex line when nights of bait are cooking. */
 export function buildStreakFlexText(streak: number): string {
   return `VISITORS: Nights of bait: ${streak}. The garden remembers who shows up. What's your streak?`;
+}
+
+export type ShareResult = "posted" | "copied" | "failed";
+
+/**
+ * Prefer feed comment (POST /api/share → submitComment). Clipboard is fallback only.
+ */
+export async function shareToFeedOrClipboard(text: string): Promise<ShareResult> {
+  try {
+    const res = await fetch("/api/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { ok?: boolean; commentId?: string };
+      if (data.ok && data.commentId) return "posted";
+    } else {
+      console.error("[creatures] /api/share returned", res.status, "(clipboard fallback)");
+    }
+  } catch (err) {
+    console.error("[creatures] share to feed failed, clipboard fallback:", err);
+  }
+  const ok = await copyFlexText(text);
+  return ok ? "copied" : "failed";
 }
 
 export async function copyFlexText(text: string): Promise<boolean> {
@@ -604,9 +629,17 @@ export function playVisitReveal(visits: VisitEvent[], opts: VisitRevealOptions =
     flexBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!flexText) return;
-      void copyFlexText(flexText).then((ok) => {
-        flexBtn.textContent = ok ? "COPIED!" : "COPY FAILED";
-        flexBtn.classList.toggle("reveal-flex-btn--done", ok);
+      void shareToFeedOrClipboard(flexText).then((result) => {
+        if (result === "posted") {
+          flexBtn.textContent = "POSTED!";
+          flexBtn.classList.add("reveal-flex-btn--done");
+        } else if (result === "copied") {
+          flexBtn.textContent = "COPIED!";
+          flexBtn.classList.add("reveal-flex-btn--done");
+        } else {
+          flexBtn.textContent = "SHARE FAILED";
+          flexBtn.classList.remove("reveal-flex-btn--done");
+        }
         window.clearTimeout(autoTimer);
         autoTimer = window.setTimeout(() => advance(), 900);
       });

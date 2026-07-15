@@ -6,21 +6,22 @@ Devvit package name: **`visitors-game`**
 
 VISITORS is the retention-focused app: away-events only resolve when you return. Visits are a deterministic function of elapsed time, bait, and streak (no per-user cron). Collection, migration tracking, and sequential reveal cards drive the "check back tomorrow" loop.
 
-This app intentionally uses **vanilla DOM + CSS** (not Phaser) so the feed card and collection UI stay light and storybook-styled. It is aimed at retention mechanics, not the Phaser prize category.
+The expanded game is a **Phaser garden playground** (place bait, photograph visitors, pet them). Splash and shell chrome stay **DOM + CSS** for a light feed card and storybook UI around play.
 
 ## Play loop
 
 1. Open the post: if enough time has passed, **new visitors** are computed on `/api/init`.
 2. **Reveal** cards flip in one-by-one (rarity sparkle for rares / migratory).
-3. Browse **collection**, pick **tonight's bait**, track **migratory** individuals.
-4. Streak and bait quality improve rare rolls. Come back after hours for more rolls.
+3. Expand into **Play**: bait piles, photo critters, pet them so they pose.
+4. Browse **Field guide**, track **migratory** holders by real `u/` names, share streak or rare flex to the post comments.
+5. Streak and bait quality improve rare rolls. Come back after hours for more rolls.
 
 ## Stack
 
 | Layer | Tech |
 |-------|------|
-| Client | DOM, CSS, SVG creature art, Web Audio ticks |
-| Server | Hono, Redis user garden state |
+| Client | Phaser 4 garden play, DOM shell/splash, SVG creature art, Web Audio |
+| Server | Hono, Redis user garden state, `reddit.submitComment` share |
 | Shared | Visit algorithm, roster, bait options |
 
 ## Setup
@@ -50,7 +51,8 @@ npx devvit upload
 src/
   client/
     splash.html / splash.ts / splash.css   # feed card
-    game.html / game.ts / game.css         # collection, bait, migration
+    game.html / game.ts / game.css         # shell tabs + field guide
+    gardenPlay.ts / scenes/Garden.ts       # Phaser garden play
     creatures.ts                           # SVG art + reveal helpers
   server/
     core/                                  # redis, post
@@ -64,8 +66,10 @@ public/assets/                             # garden bg, logo, creatures sheet
 
 - **Lazy visits:** computed on next open from `(userId, lastVisitTs, baitId)` so results are idempotent
 - **Min away time** prevents farm-refresh abuse
-- **Migratory** one-of-ones move between gardens (community tracking fuel)
-- **No Phaser** keeps splash lightweight and identity hand-drawn / storybook
+- **Migratory** one-of-ones move between gardens; journey UI shows real `u/{holder}` for social envy
+- **Play-first expand:** default tab is Play; Field guide unlocks after first photos or collection
+- **Feed-native share:** `POST /api/share` posts a comment when `postId` exists; clipboard is fallback only
+- **Skip to morning** stays hidden unless `?demo=1`
 
 ## Tests
 
@@ -92,4 +96,4 @@ npm run lint
 
 ## License
 
-BSD-3-Clause. Scaffolded from the official Devvit Phaser template (client path customized to DOM).
+BSD-3-Clause. Scaffolded from the official Devvit Phaser template.

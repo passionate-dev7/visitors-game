@@ -1787,6 +1787,19 @@ body {
   font-size: 1.15rem;
 }
 
+/* Social envy: real holder is the hero line on migratory detail. */
+.holder-hero {
+  margin: 6px 0 10px;
+  font-size: 1rem;
+  line-height: 1.35;
+  color: #2b2233;
+}
+
+.holder-hero strong {
+  color: #6b3a1f;
+  font-weight: 700;
+}
+
 .detail-close {
   margin-top: 12px;
   min-height: 44px;

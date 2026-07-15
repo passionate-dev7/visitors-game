@@ -16,7 +16,6 @@ import { ROSTER, BAIT_OPTIONS, TOTAL_CREATURES } from "../shared/constants";
 import {
   buildMigrationGossipText,
   buildStreakFlexText,
-  copyFlexText,
   creatureSvg,
   hasRevealPlayed,
   isSpecialRarity,
@@ -26,6 +25,7 @@ import {
   migrationHeading,
   playVisitReveal,
   rarityLabel,
+  shareToFeedOrClipboard,
   stashJustUnlocked,
   stashPendingReveal,
   stashSessionStreak,
@@ -128,6 +128,17 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
   const streakHot = streak >= 3;
   const pct = collData.completionPercent;
 
+  // Play-first: hide Field guide until something is logged (collection, visits, or pending reveal).
+  const showFieldGuide =
+    collData.collection.length > 0 || meta.totalVisits > 0 || meta.pending.length > 0 || meta.justUnlocked.size > 0;
+
+  const shareBtnHtml =
+    streak > 0
+      ? `<button type="button" class="streak-share-btn game-streak-share" data-streak="${streak}">Share streak</button>`
+      : collData.collection.length > 0
+        ? `<button type="button" class="streak-share-btn game-streak-share" data-streak="0">Share garden</button>`
+        : "";
+
   container.innerHTML = `
     <div class="game-ui game-ui--play">
       <header class="play-header">
@@ -144,21 +155,30 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
               ? `<div class="game-streak${streakHot ? " game-streak--hot" : ""}">${streakFlameSvg(streak)} ${streakHot ? `Nights: ${streak}` : `${streak}d`}</div>`
               : ""
           }
+          ${shareBtnHtml}
         </div>
       </header>
       <div class="play-challenge-banner" role="status">Tonight's challenge: photograph 2 rares</div>
 
       <div class="game-tabs" role="tablist">
         <button type="button" class="tab-btn active" data-view="play" role="tab" aria-selected="true">Play</button>
-        <button type="button" class="tab-btn" data-view="collection" role="tab" aria-selected="false">Field guide</button>
+        ${
+          showFieldGuide
+            ? `<button type="button" class="tab-btn" data-view="collection" role="tab" aria-selected="false">Field guide</button>`
+            : ""
+        }
         <button type="button" class="tab-btn" data-view="migration" role="tab" aria-selected="false">Migration</button>
       </div>
 
       <div class="view-container">
         <div id="play-view" class="view-panel active" role="tabpanel"></div>
-        <div id="collection-view" class="view-panel" role="tabpanel">
+        ${
+          showFieldGuide
+            ? `<div id="collection-view" class="view-panel" role="tabpanel">
           ${renderCollectionView(collData, meta.justUnlocked)}
-        </div>
+        </div>`
+            : ""
+        }
         <div id="migration-view" class="view-panel" role="tabpanel">
           ${renderMigrationTracker()}
         </div>
@@ -222,9 +242,16 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
       playSelect();
       const id = btn.getAttribute("data-creature") ?? "";
       const name = btn.getAttribute("data-name") ?? "visitor";
-      void copyFlexText(buildMigrationGossipText(name, id)).then((ok) => {
-        showToast(ok ? "Theory seed copied for the comments." : "Could not copy.");
-        if (ok) btn.textContent = "Copied!";
+      void shareToFeedOrClipboard(buildMigrationGossipText(name, id)).then((result) => {
+        if (result === "posted") {
+          showToast("Theory posted to comments.");
+          btn.textContent = "Posted!";
+        } else if (result === "copied") {
+          showToast("Theory seed copied for the comments.");
+          btn.textContent = "Copied!";
+        } else {
+          showToast("Could not share.");
+        }
       });
     });
   });
@@ -246,14 +273,27 @@ function renderShell(container: HTMLElement, collData: CollectionResponse, meta:
     });
   }
 
-  if (streakHot) {
-    const share = container.querySelector<HTMLButtonElement>(".streak-share-btn");
-    share?.addEventListener("click", () => {
-      void copyFlexText(buildStreakFlexText(streak)).then((ok) => {
-        showToast(ok ? "Streak flex copied." : "Could not copy.");
-      });
+  const share = container.querySelector<HTMLButtonElement>(".streak-share-btn");
+  share?.addEventListener("click", () => {
+    unlockAudio();
+    playSelect();
+    const n = Number(share.getAttribute("data-streak") ?? streak);
+    const text =
+      n > 0
+        ? buildStreakFlexText(n)
+        : `VISITORS: ${collData.distinctSpecies}/${TOTAL_CREATURES} species in my garden. What's in yours?`;
+    void shareToFeedOrClipboard(text).then((result) => {
+      if (result === "posted") {
+        showToast("Shared to comments.");
+        share.textContent = "Posted!";
+      } else if (result === "copied") {
+        showToast("Copied. Paste it in a comment.");
+        share.textContent = "Copied!";
+      } else {
+        showToast("Could not share.");
+      }
     });
-  }
+  });
 }
 
 function switchView(container: HTMLElement, newView: ViewName) {
@@ -411,14 +451,21 @@ function showCreatureDetail(
 function showMigrationDetail(journey: MigratoryJourneyResponse) {
   const overlay = document.createElement("div");
   overlay.className = "detail-overlay";
+  const holder = journey.current.holderUsername?.trim();
+  const holderHero =
+    journey.current.isHeld && holder
+      ? `<p class="holder-hero" role="status"><strong>u/${escapeHtml(holder)}</strong> has them right now.</p>`
+      : journey.current.isHeld
+        ? `<p class="holder-hero" role="status">Currently held in a garden.</p>`
+        : `<p class="holder-hero" role="status">Wandering free.</p>`;
   const steps = journey.journey
-    .map((j) => `<li>${j.description} · ${new Date(j.ts).toLocaleDateString()}</li>`)
+    .map((j) => `<li>${escapeHtml(j.description)} · ${new Date(j.ts).toLocaleDateString()}</li>`)
     .join("");
   overlay.innerHTML = `
     <div class="detail-card">
       <div class="detail-art">${creatureSvg(journey.creature, "lg")}</div>
-      <h2>${journey.creature.name}</h2>
-      <p>${journey.current.isHeld ? "Currently held in a garden." : "Wandering free."}</p>
+      <h2>${escapeHtml(journey.creature.name)}</h2>
+      ${holderHero}
       <ul class="journey-list">${steps || "<li>No stops logged yet.</li>"}</ul>
       <button type="button" class="detail-close">Close</button>
     </div>
@@ -428,6 +475,14 @@ function showMigrationDetail(journey: MigratoryJourneyResponse) {
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay) overlay.remove();
   });
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function escapeAttr(s: string): string {

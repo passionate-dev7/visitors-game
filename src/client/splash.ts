@@ -11,10 +11,10 @@ import {
   buildMigrationGossipText,
   buildStreakFlexText,
   creatureById,
-  copyFlexText,
   isSpecialRarity,
   playVisitReveal,
   renderEmptyGardenState,
+  shareToFeedOrClipboard,
   stashJustUnlocked,
   stashPendingReveal,
   stashSessionStreak,
@@ -160,9 +160,20 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
       e.stopPropagation();
       unlockAudio();
       const n = Number(shareBtn.getAttribute("data-streak") ?? streak);
-      void copyFlexText(buildStreakFlexText(n)).then((ok) => {
-        showToast(ok ? "Streak flex copied. Drop it in the comments." : "Could not copy streak.");
-        if (ok) shareBtn.textContent = "Copied!";
+      const text =
+        n > 0
+          ? buildStreakFlexText(n)
+          : `VISITORS: new guests overnight. What's in your garden?`;
+      void shareToFeedOrClipboard(text).then((result) => {
+        if (result === "posted") {
+          showToast("Shared to comments.");
+          shareBtn.textContent = "Posted!";
+        } else if (result === "copied") {
+          showToast("Copied. Paste it in a comment.");
+          shareBtn.textContent = "Copied!";
+        } else {
+          showToast("Could not share.");
+        }
       });
     });
   }
@@ -174,9 +185,16 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
       unlockAudio();
       const id = gossipBtn.getAttribute("data-creature") ?? "";
       const name = gossipBtn.getAttribute("data-name") ?? "visitor";
-      void copyFlexText(buildMigrationGossipText(name, id)).then((ok) => {
-        showToast(ok ? "Theory seed copied for the comments." : "Could not copy.");
-        if (ok) gossipBtn.textContent = "Copied!";
+      void shareToFeedOrClipboard(buildMigrationGossipText(name, id)).then((result) => {
+        if (result === "posted") {
+          showToast("Theory posted to comments.");
+          gossipBtn.textContent = "Posted!";
+        } else if (result === "copied") {
+          showToast("Theory seed copied for the comments.");
+          gossipBtn.textContent = "Copied!";
+        } else {
+          showToast("Could not share.");
+        }
       });
     });
   }

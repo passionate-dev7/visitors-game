@@ -374,3 +374,31 @@ api.get("/migratory/:creatureId", async (c) => {
   return c.json(result);
 });
 
+/**
+ * POST /api/share: feed-native flex via reddit.submitComment when post context exists.
+ * Body: { text } (streak / rare / gossip). Server-side only.
+ */
+api.post("/share", async (c) => {
+  const username = await requireUsername();
+  if (!username) return reject(c, "UNAUTHENTICATED", 401);
+  if (!context.postId) return reject(c, "NO_POST_CONTEXT", 400);
+
+  let body: { text?: string };
+  try {
+    body = (await c.req.json()) as { text?: string };
+  } catch {
+    return reject(c, "BAD_JSON", 400);
+  }
+
+  const text = (body.text ?? "").trim().slice(0, 900);
+  if (!text) return reject(c, "MISSING_TEXT", 400);
+
+  try {
+    const comment = await reddit.submitComment({ id: context.postId, text });
+    return c.json({ ok: true as const, commentId: comment.id });
+  } catch (err) {
+    console.error("[share] submitComment failed:", err);
+    return reject(c, "SHARE_FAILED", 422);
+  }
+});
+
