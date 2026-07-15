@@ -28,8 +28,6 @@ import {
   updateCollectorScore,
   initMigratories,
 } from "../core/redis";
-import { loadSnooCrest } from "../core/crest";
-import { friendChallengeLine, renownRareMultiplier } from "../../shared/crest";
 
 type ErrorResponse = { ok: false; reason: string };
 
@@ -92,8 +90,6 @@ api.get("/init", async (c) => {
   }
 
   const now = Date.now();
-  const crest = await loadSnooCrest(username);
-  const renownMult = renownRareMultiplier(crest.renown);
 
   // Get or create garden state.
   let garden = await getGarden(username);
@@ -127,18 +123,16 @@ api.get("/init", async (c) => {
       newVisits,
       collection: await getCollection(username),
       distinctSpecies: welcomeIds.length,
-      crest,
     });
   }
 
-  // Compute new visits (spec §3). Renown softly boosts rare weights (garden reputation).
+  // Compute new visits (spec §3).
   const visitCreatureIds = computeVisits(
     username,
     garden.lastVisitTs,
     garden.currentBaitId,
     garden.streak,
-    now,
-    renownMult
+    now
   );
 
   // Create visit events and update collection.
@@ -204,52 +198,8 @@ api.get("/init", async (c) => {
     garden,
     newVisits,
     collection,
-    crest,
     distinctSpecies,
   });
-});
-
-/**
- * POST /api/challenge — build a friend-invite payload with both crests.
- * Body: { targetUsername: string }
- */
-api.post("/challenge", async (c) => {
-  const username = await requireUsername();
-  if (!username) return reject(c, "UNAUTHENTICATED", 401);
-
-  let body: { targetUsername?: string };
-  try {
-    body = (await c.req.json()) as { targetUsername?: string };
-  } catch {
-    return reject(c, "BAD_JSON", 400);
-  }
-  const target = (body.targetUsername ?? "").trim().replace(/^u\//i, "");
-  if (!target || !/^[A-Za-z0-9_-]{2,32}$/.test(target)) {
-    return reject(c, "BAD_USERNAME", 400);
-  }
-  if (target.toLowerCase() === username.toLowerCase()) {
-    return reject(c, "SELF_CHALLENGE", 400);
-  }
-
-  const [me, them] = await Promise.all([loadSnooCrest(username), loadSnooCrest(target)]);
-  const text = friendChallengeLine({
-    game: "VISITORS",
-    challenger: username,
-    target,
-    hook: `My garden (${me.renownLabel}) is collecting night visitors. Plant bait next to me and steal my rares.`,
-  });
-
-  let commentId: string | null = null;
-  if (context.postId) {
-    try {
-      const comment = await reddit.submitComment({ id: context.postId, text });
-      commentId = comment.id;
-    } catch (err) {
-      console.error("[challenge] submitComment failed:", err);
-    }
-  }
-
-  return c.json({ ok: true as const, me, them, text, commentId });
 });
 
 /**

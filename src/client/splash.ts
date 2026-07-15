@@ -22,8 +22,6 @@ import {
   unseenCreatureIds,
 } from "./creatures";
 import { unlockAudio } from "./audio";
-import { crestChipHtml, friendChallengeHtml, wireFriendChallenge } from "./lib/crestUi";
-import { fallbackCrest } from "../shared/crest";
 
 async function init() {
   const container = document.getElementById("app");
@@ -104,8 +102,6 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
         </div>`
       : "";
 
-  const crest = data.crest ?? fallbackCrest(garden.userId);
-
   container.innerHTML = `
     <div class="splash-card">
       <div class="card-header">
@@ -115,8 +111,6 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
         </div>
         <div class="streak-info${streakHot ? " streak-info--hot" : ""}">${streakFlame}</div>
       </div>
-
-      <div class="crest-slot">${crestChipHtml(crest)}</div>
 
       <div class="garden-section${tooSoon ? " garden-section--empty" : ""}">
         ${gardenBody}
@@ -140,8 +134,6 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
         </div>
       </div>
 
-      ${friendChallengeHtml("your_friend")}
-
       <button type="button" class="open-button">${tooSoon ? "Enter garden · place bait" : "Play · photograph visitors"}</button>
     </div>
   `;
@@ -150,13 +142,6 @@ function renderSplashCard(container: HTMLElement, data: InitResponse) {
   if (btn) {
     btn.addEventListener("click", openGame);
   }
-
-  wireFriendChallenge(container, {
-    game: "VISITORS",
-    challenger: crest.username,
-    hookFor: (target) =>
-      `My ${crest.renownLabel} garden is filling with night visitors. u/${target}, plant bait beside me and steal my rares.`,
-  });
 
   const shareBtn = container.querySelector<HTMLButtonElement>(".streak-share-btn");
   if (shareBtn) {
