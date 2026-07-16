@@ -1,99 +1,57 @@
 # VISITORS
 
-**Set out bait tonight. See which creatures visited while you were away.**
+**Leave bait. Walk away. Come back to a garden that filled while you slept.**
 
-Devvit package name: **`visitors-game`**
+VISITORS is a retention game built for Reddit. Creatures only arrive when you are offline. Your garden becomes a daily ritual: set bait tonight, open the post tomorrow, and watch who showed up.
 
-VISITORS is the retention-focused app: away-events only resolve when you return. Visits are a deterministic function of elapsed time, bait, and streak (no per-user cron). Collection, migration tracking, and sequential reveal cards drive the "check back tomorrow" loop.
+## Why it hits
 
-The expanded game is a **Phaser garden playground** (place bait, photograph visitors, pet them). Splash and shell chrome stay **DOM + CSS** for a light feed card and storybook UI around play.
+- **Away-time is the engine.** Visits resolve when you return, not while you stare at the screen. That is a real reason to leave and come back.
+- **Every garden is personal.** Bait choice, streak, and timing shape the roster. Friends run different gardens on the same day.
+- **Rares move between people.** Migratory creatures hop across real `u/` gardens. Envy is the social loop.
+- **Play when you want juice.** Expand into a Phaser garden: place bait, pet visitors, snap stills for points and nightly challenges.
+- **Share into the post.** Flex a rare or a streak straight into Reddit comments.
 
-## Play loop
+## The loop
 
-1. Open the post: if enough time has passed, **new visitors** are computed on `/api/init`.
-2. **Reveal** cards flip in one-by-one (rarity sparkle for rares / migratory).
-3. Expand into **Play**: bait piles, photo critters, pet them so they pose.
-4. Browse **Field guide**, track **migratory** holders by real `u/` names, share streak or rare flex to the post comments.
-5. Streak and bait quality improve rare rolls. Come back after hours for more rolls.
+1. Open the post and flip reveal cards for overnight visitors.
+2. Expand into **Play**. Drop bait. Photograph glowing creatures. Pet them into pose.
+3. Chase tonight's challenge (for example, two rare photos).
+4. Check migration: who holds the rare you want next.
+5. Come back after hours. Streak stacks. Odds improve. The garden remembers.
 
-## Stack
+## Built with
 
 | Layer | Tech |
 |-------|------|
-| Client | Phaser 4 garden play, DOM shell/splash, SVG creature art, Web Audio |
-| Server | Hono, Redis user garden state, `reddit.submitComment` share |
-| Shared | Visit algorithm, roster, bait options |
+| Garden play | Phaser 4 scenes, particles, camera juice |
+| Feed shell | Lightweight splash + DOM storybook chrome |
+| Server | Hono, Redis garden state, comment share |
+| Social | Real Reddit usernames as holders and visit targets |
 
-## Setup
+## Run it
 
 ```bash
-cd apps/visitors
 npm install
 npx devvit login
-```
-
-Node **>= 22.2** required.
-
-## Develop and deploy
-
-```bash
 npm run type-check
 npm run build
-npx tsx tools/test-visits.ts    # if present
 npm run dev
 npx devvit upload
-# or npm run deploy
 ```
 
-## Project layout
-
-```
-src/
-  client/
-    splash.html / splash.ts / splash.css   # feed card
-    game.html / game.ts / game.css         # shell tabs + field guide
-    gardenPlay.ts / scenes/Garden.ts       # Phaser garden play
-    creatures.ts                           # SVG art + reveal helpers
-  server/
-    core/                                  # redis, post
-    routes/                                # api, menu, triggers
-  shared/
-    visit-algo.ts, constants.ts, types.ts, api.ts
-public/assets/                             # garden bg, logo, creatures sheet
-```
-
-## Key design choices
-
-- **Lazy visits:** computed on next open from `(userId, lastVisitTs, baitId)` so results are idempotent
-- **Min away time** prevents farm-refresh abuse
-- **Migratory** one-of-ones move between gardens; journey UI shows real `u/{holder}` for social envy
-- **Play-first expand:** default tab is Play; Field guide unlocks after first photos or collection
-- **Feed-native share:** `POST /api/share` posts a comment when `postId` exists; clipboard is fallback only
-- **Skip to morning** stays hidden unless `?demo=1`
-
-## Tests
-
-```bash
-npx tsx tools/test-visits.ts
-npm run type-check
-npm run lint
-```
-
-## Spec
-
-[../../specs/VISITORS-SPEC.md](../../specs/VISITORS-SPEC.md)
+Node **>= 22.2**.
 
 ## Commands
 
-| Script | Description |
-|--------|-------------|
-| `npm run build` | Vite build |
-| `npm run type-check` | TypeScript |
-| `npm run dev` | Playtest |
-| `npm run deploy` | Type-check + lint + upload |
-| `npm run launch` | Deploy + publish |
-| `npm run login` | Devvit CLI login |
+| Command | What it does |
+|---------|----------------|
+| `npm run build` | Production client + server bundles |
+| `npm run type-check` | Full TypeScript project build |
+| `npm run dev` | Devvit playtest |
+| `npm run deploy` | Type-check, lint, upload |
+| `npm run launch` | Deploy then publish |
 
 ## License
 
-BSD-3-Clause. Scaffolded from the official Devvit Phaser template.
+BSD-3-Clause.
